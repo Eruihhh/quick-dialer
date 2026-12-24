@@ -132,11 +132,11 @@ object UpdateChecker {
                 .setTitle("快捷拨号 v${info.latestVersion}")
                 .setDescription("正在下载更新包…")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalFilesDir(appCtx, Environment.DIRECTORY_DOWNLOADS, fileName)
+                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
                 .setMimeType("application/vnd.android.package-archive")
 
             val downloadId = dm.enqueue(req)
-            Toast.makeText(activity, "已开始后台下载，完成后自动打开安装界面", Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, "已开始下载到「下载 / Download」目录，完成后自动打开安装界面", Toast.LENGTH_LONG).show()
 
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context, intent: Intent) {
@@ -261,5 +261,29 @@ object UpdateChecker {
         try {
             ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (_: Exception) {}
+    }
+
+    fun openDownloadFolder(activity: Activity) {
+        val candidates = listOf(
+            Intent(DownloadManager.ACTION_VIEW_DOWNLOADS),
+            Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(
+                    Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload"),
+                    "vnd.android.document/directory"
+                )
+            }
+        )
+        for (intent in candidates) {
+            try {
+                activity.startActivity(intent)
+                Toast.makeText(activity, "更新包保存在：内部存储 / Download /", Toast.LENGTH_SHORT).show()
+                return
+            } catch (_: Exception) {}
+        }
+        AlertDialog.Builder(activity)
+            .setTitle("更新包保存位置")
+            .setMessage("更新包保存在手机公共目录：\n\n内部存储 / Download / quickdial-版本号.apk\n\n请打开手机自带的「文件管理 → 下载」查看。")
+            .setPositiveButton("知道了", null)
+            .show()
     }
 }

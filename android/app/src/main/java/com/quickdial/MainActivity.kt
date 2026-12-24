@@ -39,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var btnService: Button
     private lateinit var btnPerm: Button
     private lateinit var btnUpdate: Button
+    private lateinit var btnOpenDownloads: Button
 
     private val handler = Handler(Looper.getMainLooper())
     // 必需：拨号 + 读通话状态 + 读通话记录（挂断后判断是否接通、取真实通话时长）
@@ -281,6 +282,19 @@ class MainActivity : Activity() {
         actRow.addView(btnUpdate, LinearLayout.LayoutParams(0, dp(44), 1f).apply { leftMargin = dp(6) })
 
         statusCard.addView(actRow, actLp)
+
+        btnOpenDownloads = Button(this).apply {
+            text = "打开更新下载目录（Download）"
+            textSize = 12.5f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#475569"))
+            stateListAnimator = null
+            background = rounded("#F8FAFC", "#CBD5E1", 11)
+            setOnClickListener { UpdateChecker.openDownloadFolder(this@MainActivity) }
+        }
+        statusCard.addView(btnOpenDownloads, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(40)
+        ).apply { topMargin = dp(10) })
         body.addView(statusCard, LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
