@@ -5,6 +5,7 @@ const fs = require('fs');
 const XLSX = require('xlsx');
 const clipWatch = require('./clip-watch');
 const hubClient = require('./hub-client');
+const updater = require('./updater');
 
 const MAX_ROWS = 20000;   // 单表最多读取行数，防止超大文件卡死界面
 
@@ -349,6 +350,8 @@ ipcMain.handle('mock-stop', async () => {
   return { ok: true };
 });
 
+let mainWin = null;
+
 function createWindow() {
   const win = new BrowserWindow({
     width: 1000,
@@ -364,6 +367,8 @@ function createWindow() {
       sandbox: false
     }
   });
+  mainWin = win;
+  win.on('closed', () => { if (mainWin === win) mainWin = null; });
   win.setMenuBarVisibility(false);
   win.loadFile(path.join(__dirname, 'index.html'));
 }
@@ -371,7 +376,12 @@ function createWindow() {
 app.whenReady().then(() => {
   clipWatch.register();
   hubClient.register();
+  const updateOpts = {
+    assetMatcher: (a) => /setup|安装程序/i.test(a.name || '')
+  };
+  updater.registerIpc(() => mainWin, updateOpts);
   createWindow();
+  updater.scheduleStartupCheck(() => mainWin, updateOpts);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

@@ -40,6 +40,7 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(buildUi())
+        UpdateChecker.checkAsync(this, manual = false)
     }
 
     override fun onResume() {
@@ -142,6 +143,18 @@ class MainActivity : Activity() {
             setLineSpacing(dp(4).toFloat(), 1f)
         }
         root.addView(tvLast)
+
+        val btnCheckUpdate = Button(this).apply {
+            text = "检查更新"
+            textSize = 13f
+            setTextColor(Color.parseColor("#185FA5"))
+            background = rounded("#FFFFFF", "#E8E7E3")
+            setOnClickListener { UpdateChecker.checkAsync(this@MainActivity, manual = true) }
+        }
+        root.addView(space(14))
+        root.addView(btnCheckUpdate, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(42)
+        ))
 
         root.addView(TextView(this).apply {
             text = "\n提示：「电话」「通话状态」「通话记录」三项权限都要给。" +

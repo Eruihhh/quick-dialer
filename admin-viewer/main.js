@@ -7,6 +7,7 @@ const path = require('path');
 const fs = require('fs');
 const http = require('http');
 const https = require('https');
+const updater = require('./updater');
 
 const DEFAULT_URL = 'http://127.0.0.1:8730';
 
@@ -160,7 +161,10 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
 
-  app.whenReady().then(createWindow);
+  app.whenReady().then(() => {
+    createWindow();
+    updater.scheduleStartupCheck(() => win, 1500);
+  });
 
   app.on('window-all-closed', () => {
     if (retryTimer) clearTimeout(retryTimer);
