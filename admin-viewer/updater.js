@@ -123,7 +123,7 @@ function httpsGetJson(url, timeoutMs, redirectsLeft) {
   });
 }
 
-function downloadFile(url, destPath, redirectsLeft) {
+function downloadFile(url, destPath, onProgress, redirectsLeft) {
   const maxRedirects = typeof redirectsLeft === 'number' ? redirectsLeft : 6;
   return new Promise((resolve) => {
     let parsed;
@@ -154,7 +154,7 @@ function downloadFile(url, destPath, redirectsLeft) {
         ) {
           res.resume();
           const nextUrl = new URL(res.headers.location, url).toString();
-          resolve(downloadFile(nextUrl, destPath, maxRedirects - 1));
+          resolve(downloadFile(nextUrl, destPath, onProgress, maxRedirects - 1));
           return;
         }
         if (res.statusCode !== 200) {
@@ -162,7 +162,18 @@ function downloadFile(url, destPath, redirectsLeft) {
           resolve({ ok: false, msg: `下载失败（HTTP ${res.statusCode}）` });
           return;
         }
+        const total = parseInt(res.headers['content-length'] || '0', 10) || 0;
+        let received = 0;
+        let lastEmit = 0;
         const out = fs.createWriteStream(destPath);
+        res.on('data', (chunk) => {
+          received += chunk.length;
+          const now = Date.now();
+          if (typeof onProgress === 'function' && (now - lastEmit >= 300 || (total && received >= total))) {
+            lastEmit = now;
+            onProgress({ received, total, percent: total ? Math.min(100, Math.round((received / total) * 100)) : 0 });
+          }
+        });
         res.pipe(out);
         res.on('error', (e) => {
           out.destroy();
@@ -271,13 +282,17 @@ async function promptUpdate(win, manual) {
     if (res.response === 0 && info.downloadUrl) {
       const targetExe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
       const tmpPath = path.join(path.dirname(targetExe), path.basename(targetExe) + '.new');
-      if (win && !win.isDestroyed()) win.setTitle('快捷拨号 · 通话后台（正在下载更新…）');
-      const dl = await downloadFile(info.downloadUrl, tmpPath);
+      if (win && !win.isDestroyed()) win.setTitle(`快捷拨号 · 通话后台 v${app.getVersion()}（后台下载更新 0%）`);
+      const dl = await downloadFile(info.downloadUrl, tmpPath, (p) => {
+        if (win && !win.isDestroyed()) {
+          win.setTitle(`快捷拨号 · 通话后台 v${app.getVersion()}（后台下载更新 ${p.percent}%）`);
+        }
+      });
       if (dl.ok && process.platform === 'win32') {
         replaceSelfAndRestart(dl.filePath);
       } else {
         if (win && !win.isDestroyed()) {
-          win.setTitle('快捷拨号 · 通话后台');
+          win.setTitle(`快捷拨号 · 通话后台 v${app.getVersion()}`);
           const errRes = await dialog.showMessageBox(win, {
             type: 'warning',
             title: '下载失败',

@@ -2,6 +2,7 @@
 // ── GitHub Releases 自动检测更新 & 软件内部下载（零第三方依赖） ──
 // 每次启动时后台请求最新版本信息，支持应用内流式下载安装包并自动拉起安装。
 const { app, dialog, shell, ipcMain } = require('electron');
+const { spawn } = require('child_process');
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
@@ -377,6 +378,35 @@ function registerIpc(getWin, opts) {
   ipcMain.handle('install-update', async (_e, filePath) => {
     if (!filePath || !fs.existsSync(filePath)) {
       return { ok: false, msg: '安装包不存在，请重新下载' };
+    }
+    if (process.platform === 'win32') {
+      try {
+        const currentExe = process.execPath;
+        const batPath = path.join(app.getPath('temp'), 'quickdial-client-update.bat');
+        const script = [
+          '@echo off',
+          'chcp 65001 >nul',
+          'timeout /t 2 /nobreak >nul',
+          `"${filePath}" /S`,
+          'timeout /t 2 /nobreak >nul',
+          `if exist "${currentExe}" start "" "${currentExe}"`,
+          `del /f /q "${filePath}" >nul 2>nul`,
+          'del "%~f0"'
+        ].join('\r\n');
+        fs.writeFileSync(batPath, script, 'utf8');
+        const child = spawn('cmd.exe', ['/c', batPath], {
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true
+        });
+        child.unref();
+        setTimeout(() => {
+          try { app.quit(); } catch (_) {}
+        }, 400);
+        return { ok: true };
+      } catch (e) {
+        return { ok: false, msg: '启动静默更新失败：' + e.message };
+      }
     }
     const err = await shell.openPath(filePath);
     if (err) {

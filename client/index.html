@@ -395,6 +395,31 @@
   .upd-prog-txt{display:flex;justify-content:space-between;font-size:11.5px;color:var(--text-3);margin-top:6px;font-variant-numeric:tabular-nums}
   .upd-err{display:none;margin-top:8px;font-size:12px;color:var(--bad);background:var(--bad-soft);border:1px solid #FECACA;border-radius:8px;padding:8px 10px}
   .upd-err.on{display:block}
+
+  /* ── 右下角迷你后台下载卡片（不阻塞正常使用） ── */
+  .upd-float{
+    position:fixed;right:18px;bottom:18px;width:276px;z-index:70;
+    background:#fff;border:1px solid var(--border-strong);border-radius:13px;
+    padding:12px 14px;box-shadow:0 10px 28px rgba(15,23,42,.16);
+    display:none;flex-direction:column;gap:8px;
+  }
+  .upd-float.on{display:flex}
+  .upd-float.ready{border-color:#6EE7B7;background:linear-gradient(180deg,#ECFDF5 0%,#FFFFFF 65%)}
+  .upd-float.err{border-color:#FECACA;background:linear-gradient(180deg,#FEF2F2 0%,#FFFFFF 65%)}
+  .upd-fhead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .upd-ftitle{font-size:12.5px;font-weight:600;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .upd-fmeta{display:flex;justify-content:space-between;font-size:11px;color:var(--text-3);font-variant-numeric:tabular-nums}
+  .upd-fbar{height:6px;background:#E2E8F0;border-radius:999px;overflow:hidden}
+  .upd-fbar-fill{height:100%;width:0%;background:linear-gradient(90deg,#2563EB,#4F46E5);border-radius:999px;transition:width .12s linear}
+  .upd-float.ready .upd-fbar-fill{background:linear-gradient(90deg,#059669,#10B981)}
+  .upd-fbtns{display:flex;gap:6px;justify-content:flex-end}
+  .upd-fbtn{
+    font-family:inherit;font-size:11.5px;font-weight:500;padding:4px 10px;border-radius:7px;
+    border:1px solid var(--border-strong);background:#fff;color:var(--text-2);cursor:pointer;
+  }
+  .upd-fbtn:hover{background:var(--surface-sub)}
+  .upd-fbtn.pri{background:var(--ok);border-color:var(--ok);color:#fff}
+  .upd-fbtn.pri:hover{background:#047857}
 </style>
 </head>
 <body>
@@ -410,7 +435,7 @@
       <div class="brand-txt">
         <div class="brand-row">
           <h1>快捷拨号</h1>
-          <span class="ver-badge" id="appVer">v1.9.4</span>
+          <span class="ver-badge" id="appVer">v2.0.0</span>
           <button class="upd-btn" id="btnCheckUpdate" title="从 GitHub 检查最新版本">检查更新</button>
         </div>
         <span class="brand-sub">局域网协同外呼工作台</span>
@@ -489,7 +514,7 @@
           </div>
           <div class="verbar">
             <span id="updHint">更新源：GitHub Releases</span>
-            <span id="appVerFoot">v1.9.4</span>
+            <span id="appVerFoot">v2.0.0</span>
           </div>
         </div>
       </div>
@@ -616,6 +641,23 @@
       <button class="btn" id="updCancel">稍后</button>
       <button class="btn pri" id="updAction">立即下载更新</button>
     </div>
+  </div>
+</div>
+
+<div class="upd-float" id="updFloat">
+  <div class="upd-fhead">
+    <span class="upd-ftitle" id="updFloatTitle">后台下载更新中…</span>
+    <span id="updFloatPct" style="font-size:11.5px;font-weight:600;color:var(--pri);font-variant-numeric:tabular-nums">0%</span>
+  </div>
+  <div class="upd-fbar"><div class="upd-fbar-fill" id="updFloatFill"></div></div>
+  <div class="upd-fmeta">
+    <span id="updFloatDetail">正在连接 GitHub…</span>
+    <span id="updFloatState">后台进行中</span>
+  </div>
+  <div class="upd-fbtns">
+    <button class="upd-fbtn" id="updFloatBrowser" hidden>浏览器打开</button>
+    <button class="upd-fbtn" id="updFloatCancel">取消</button>
+    <button class="upd-fbtn pri" id="updFloatInstall" hidden>重启更新</button>
   </div>
 </div>
 
@@ -2211,17 +2253,54 @@ function openUpdateModal(info){
 }
 
 function closeUpdateModal(){
+  // 正在下载时只隐藏弹窗，不中断后台下载；未开始下载才关闭
+  $('updMask').classList.remove('on');
+}
+
+function showFloatCard(mode){
+  var card = $('updFloat');
+  if(!card) return;
+  card.classList.add('on');
+  card.classList.toggle('ready', mode === 'ready');
+  card.classList.toggle('err', mode === 'error');
+  $('updFloatInstall').hidden = (mode !== 'ready');
+  $('updFloatBrowser').hidden = (mode !== 'error');
+  $('updFloatCancel').textContent = (mode === 'ready') ? '稍后' : (mode === 'error' ? '关闭' : '取消');
+  if(mode === 'downloading'){
+    $('updFloatTitle').textContent = '正在下载 ' + (updInfo ? updInfo.latestTag : '更新');
+    $('updFloatState').textContent = '不影响当前使用';
+    $('updFloatPct').style.color = 'var(--pri)';
+  } else if(mode === 'ready'){
+    $('updFloatTitle').textContent = (updInfo ? updInfo.latestTag : '新版本') + ' 已就绪';
+    $('updFloatPct').textContent = '100%';
+    $('updFloatPct').style.color = 'var(--ok)';
+    $('updFloatFill').style.width = '100%';
+    $('updFloatDetail').textContent = '点击重启后自动静默覆盖';
+    $('updFloatState').textContent = '下载完成';
+  } else if(mode === 'error'){
+    $('updFloatTitle').textContent = '更新下载失败';
+    $('updFloatPct').style.color = 'var(--bad)';
+    $('updFloatState').textContent = '请重试或浏览器下载';
+  }
+}
+
+function cancelOrHideFloat(){
   if(updState === 'downloading' && window.qd && window.qd.cancelUpdateDownload){
     window.qd.cancelUpdateDownload();
+    updState = 'idle';
+    toast('已取消更新下载');
   }
-  updState = 'idle';
-  $('updMask').classList.remove('on');
+  $('updFloat').classList.remove('on');
 }
 
 if(window.qd && window.qd.onUpdateAvailable){
   window.qd.onUpdateAvailable(function(info){
     if($('updHint') && info && info.latestTag){
       $('updHint').textContent = '发现新版本 ' + info.latestTag;
+    }
+    if(updState === 'downloading' || updState === 'ready'){
+      $('updFloat').classList.add('on');
+      return;
     }
     openUpdateModal(info);
   });
@@ -2231,12 +2310,38 @@ if(window.qd && window.qd.onUpdateProgress){
   window.qd.onUpdateProgress(function(p){
     if(updState !== 'downloading' || !p) return;
     var pct = p.percent || 0;
-    $('updBarFill').style.width = pct + '%';
     var detail = p.total
       ? (fmtBytes(p.received) + ' / ' + fmtBytes(p.total))
       : fmtBytes(p.received);
+    $('updBarFill').style.width = pct + '%';
     $('updProgStatus').textContent = '正在下载：' + detail;
     $('updProgNum').textContent = pct + '%';
+    $('updFloatFill').style.width = pct + '%';
+    $('updFloatPct').textContent = pct + '%';
+    $('updFloatDetail').textContent = detail;
+  });
+}
+
+if($('updFloatCancel')) $('updFloatCancel').addEventListener('click', cancelOrHideFloat);
+if($('updFloatBrowser')){
+  $('updFloatBrowser').addEventListener('click', function(){
+    if(updInfo && updInfo.releaseUrl && window.qd && window.qd.openExternal){
+      window.qd.openExternal(updInfo.releaseUrl);
+    }
+  });
+}
+if($('updFloatInstall')){
+  $('updFloatInstall').addEventListener('click', function(){
+    if(updState !== 'ready' || !updFilePath) return;
+    $('updFloatInstall').disabled = true;
+    $('updFloatInstall').textContent = '重启中…';
+    window.qd.installUpdate(updFilePath).then(function(r){
+      if(!r || !r.ok){
+        $('updFloatInstall').disabled = false;
+        $('updFloatInstall').textContent = '重启更新';
+        toast((r && r.msg) || '启动更新失败', true);
+      }
+    });
   });
 }
 
@@ -2263,12 +2368,12 @@ if($('updAction')){
     if(!updInfo) return;
     if(updState === 'ready' && updFilePath){
       $('updAction').disabled = true;
-      $('updAction').textContent = '正在启动安装…';
+      $('updAction').textContent = '正在重启更新…';
       window.qd.installUpdate(updFilePath).then(function(r){
         if(!r || !r.ok){
           $('updAction').disabled = false;
-          $('updAction').textContent = '重试安装';
-          $('updErr').textContent = (r && r.msg) || '启动安装失败';
+          $('updAction').textContent = '重试更新';
+          $('updErr').textContent = (r && r.msg) || '启动更新失败';
           $('updErr').classList.add('on');
         }
       });
@@ -2279,16 +2384,14 @@ if($('updAction')){
       closeUpdateModal();
       return;
     }
+    // 自动收起大弹窗，转到右下角后台下载，不影响当前正常使用
     updState = 'downloading';
-    $('updErr').classList.remove('on');
-    $('updProgWrap').classList.add('on');
-    $('updBarFill').style.width = '0%';
-    $('updProgStatus').textContent = '正在连接下载服务器…';
-    $('updProgNum').textContent = '0%';
-    $('updIgnore').hidden = true;
-    $('updCancel').textContent = '取消下载';
-    $('updAction').disabled = true;
-    $('updAction').textContent = '下载中…';
+    $('updMask').classList.remove('on');
+    $('updFloatFill').style.width = '0%';
+    $('updFloatPct').textContent = '0%';
+    $('updFloatDetail').textContent = '正在连接下载服务器…';
+    showFloatCard('downloading');
+    toast('已转入右下角后台下载，可继续正常使用');
 
     window.qd.downloadUpdate({
       downloadUrl: updInfo.downloadUrl,
@@ -2297,30 +2400,21 @@ if($('updAction')){
       if(r && r.ok){
         updState = 'ready';
         updFilePath = r.filePath;
-        $('updBarFill').style.width = '100%';
-        $('updProgStatus').textContent = '下载完成，点击立即安装并重启';
-        $('updProgNum').textContent = '100%';
-        $('updCancel').textContent = '稍后安装';
-        $('updAction').disabled = false;
-        $('updAction').textContent = '立即安装并重启';
+        showFloatCard('ready');
+        toast('新版本 ' + updInfo.latestTag + ' 下载完成，点击右下角「重启更新」');
       } else {
         updState = 'error';
-        $('updAction').disabled = false;
-        $('updAction').textContent = '重试下载';
-        $('updCancel').textContent = '关闭';
-        $('updIgnore').hidden = false;
         if(!r || !r.canceled){
-          $('updErr').textContent = (r && r.msg) || '下载失败，请重试或点击「浏览器打开」';
-          $('updErr').classList.add('on');
+          $('updFloatDetail').textContent = (r && r.msg) || '下载失败';
+          showFloatCard('error');
+        } else {
+          $('updFloat').classList.remove('on');
         }
       }
     }).catch(function(e){
       updState = 'error';
-      $('updAction').disabled = false;
-      $('updAction').textContent = '重试下载';
-      $('updCancel').textContent = '关闭';
-      $('updErr').textContent = '下载异常：' + (e && e.message || e);
-      $('updErr').classList.add('on');
+      $('updFloatDetail').textContent = '异常：' + (e && e.message || e);
+      showFloatCard('error');
     });
   });
 }
