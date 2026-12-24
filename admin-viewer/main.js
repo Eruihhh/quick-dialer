@@ -36,22 +36,24 @@ function errPage(msg) {
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const html = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>连接中…</title>
 <style>
-  html,body{height:100%;margin:0;font-family:"Microsoft YaHei","PingFang SC",sans-serif;background:#F5F2EA;color:#2C2C2A}
+  html,body{height:100%;margin:0;font-family:"Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;background:radial-gradient(900px 420px at 20% -10%, #DBEAFE 0%, rgba(219,234,254,0) 60%), #F2F5F9;color:#0F172A}
   .wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:24px}
-  .dot{width:42px;height:42px;border-radius:50%;border:4px solid #D8D2C4;border-top-color:#17324F;animation:sp 1s linear infinite;margin-bottom:18px}
+  .card{background:#fff;border:1px solid #E2E8F0;border-radius:16px;padding:34px 36px;box-shadow:0 8px 28px rgba(15,23,42,.08);max-width:480px}
+  .dot{width:40px;height:40px;border-radius:50%;border:3.5px solid #E2E8F0;border-top-color:#2563EB;animation:sp .9s linear infinite;margin:0 auto 18px}
   @keyframes sp{to{transform:rotate(360deg)}}
-  h1{font-size:19px;margin:0 0 10px;font-weight:600}
-  p{font-size:13px;color:#6B6455;line-height:1.8;margin:4px 0;max-width:560px}
-  code{background:#ECE8DE;border-radius:6px;padding:2px 8px;font-family:Consolas,monospace;font-size:12px;color:#17324F}
-  a{display:inline-block;margin-top:18px;padding:8px 20px;border-radius:999px;background:#17324F;color:#fff;text-decoration:none;font-size:13px}
-  a:hover{background:#24476B}
-</style></head><body><div class="wrap">
+  h1{font-size:18px;margin:0 0 10px;font-weight:600;color:#0F172A}
+  p{font-size:13px;color:#64748B;line-height:1.75;margin:4px 0}
+  code{background:#EFF6FF;border:1px solid #BFDBFE;border-radius:6px;padding:2px 8px;font-family:Consolas,monospace;font-size:12px;color:#1D4ED8}
+  .actions{margin-top:20px;display:flex;gap:10px;justify-content:center}
+  a{display:inline-block;padding:8px 20px;border-radius:9px;background:linear-gradient(180deg,#3B82F6 0%,#2563EB 100%);color:#fff;text-decoration:none;font-size:13px;font-weight:500}
+  a:hover{background:#1D4ED8}
+</style></head><body><div class="wrap"><div class="card">
   <div class="dot"></div>
   <h1>正在连接通话后台…</h1>
   <p>目标地址：<code>${esc(TARGET)}</code></p>
   <p>${esc(msg || '如果后台服务刚刚启动，稍等几秒会自动连上。')}</p>
-  <a href="${esc(TARGET)}">立即重试</a>
-</div></body></html>`;
+  <div class="actions"><a href="${esc(TARGET)}">立即重试</a></div>
+</div></div></body></html>`;
   return 'data:text/html;charset=utf-8,' + encodeURIComponent(html);
 }
 
@@ -92,10 +94,10 @@ function createWindow() {
     height: 840,
     minWidth: 1000,
     minHeight: 640,
-    title: '快捷拨号 · 通话后台',
-    backgroundColor: '#F5F2EA',
+    title: `快捷拨号 · 通话后台 v${app.getVersion()}`,
+    backgroundColor: '#F2F5F9',
     icon: path.join(__dirname, 'build', 'icon.ico'),
-    autoHideMenuBar: true,
+    autoHideMenuBar: false,
     show: false,
     webPreferences: {
       contextIsolation: true,
@@ -104,7 +106,32 @@ function createWindow() {
       spellcheck: false,
     },
   });
-  Menu.setApplicationMenu(null);
+
+  const menu = Menu.buildFromTemplate([
+    {
+      label: '视图',
+      submenu: [
+        { label: '刷新页面', accelerator: 'F5', click: () => { if (win && !win.isDestroyed()) win.webContents.reload(); } },
+        { label: '切换全屏', accelerator: 'F11', click: () => { if (win && !win.isDestroyed()) win.setFullScreen(!win.isFullScreen()); } },
+        { type: 'separator' },
+        { label: '放大', accelerator: 'CmdOrCtrl+=', click: () => { if (win && !win.isDestroyed()) win.webContents.setZoomLevel(Math.min(4, win.webContents.getZoomLevel() + 0.5)); } },
+        { label: '缩小', accelerator: 'CmdOrCtrl+-', click: () => { if (win && !win.isDestroyed()) win.webContents.setZoomLevel(Math.max(-3, win.webContents.getZoomLevel() - 0.5)); } },
+        { label: '实际大小', accelerator: 'CmdOrCtrl+0', click: () => { if (win && !win.isDestroyed()) win.webContents.setZoomLevel(0); } },
+      ]
+    },
+    {
+      label: '检查更新',
+      click: () => updater.promptUpdate(win, true)
+    },
+    {
+      label: '帮助',
+      submenu: [
+        { label: `检查更新（当前 v${app.getVersion()}）`, click: () => updater.promptUpdate(win, true) },
+        { label: '打开 GitHub Releases', click: () => shell.openExternal('https://github.com/Eruihhh/quick-dialer/releases') }
+      ]
+    }
+  ]);
+  Menu.setApplicationMenu(menu);
 
   win.once('ready-to-show', () => win.show());
 

@@ -238,56 +238,80 @@ function formatNotes(notes) {
   return text.length > 500 ? text.slice(0, 500) + '…' : text;
 }
 
+async function promptUpdate(win, manual) {
+  try {
+    const info = await checkUpdate();
+    if (!info) {
+      if (manual && win && !win.isDestroyed()) {
+        await dialog.showMessageBox(win, {
+          type: 'info',
+          title: '检查更新',
+          message: `当前已是最新版本（v${app.getVersion()}）`,
+          buttons: ['确定']
+        });
+      }
+      return;
+    }
+    if (!manual && getIgnoredVersion() === info.latestVersion) return;
+    if (win && win.isDestroyed()) return;
+
+    const res = await dialog.showMessageBox(win || undefined, {
+      type: 'info',
+      title: '发现新版本',
+      message: `发现新版本 ${info.latestTag}（当前 v${info.currentVersion}）`,
+      detail:
+        '更新内容：\n' +
+        formatNotes(info.notes) +
+        (info.assetName ? `\n\n对应安装包：${info.assetName}` : ''),
+      buttons: ['立即下载更新', '浏览器打开', '忽略此版本', '稍后'],
+      defaultId: 0,
+      cancelId: 3
+    });
+
+    if (res.response === 0 && info.downloadUrl) {
+      const targetExe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+      const tmpPath = path.join(path.dirname(targetExe), path.basename(targetExe) + '.new');
+      if (win && !win.isDestroyed()) win.setTitle('快捷拨号 · 通话后台（正在下载更新…）');
+      const dl = await downloadFile(info.downloadUrl, tmpPath);
+      if (dl.ok && process.platform === 'win32') {
+        replaceSelfAndRestart(dl.filePath);
+      } else {
+        if (win && !win.isDestroyed()) {
+          win.setTitle('快捷拨号 · 通话后台');
+          const errRes = await dialog.showMessageBox(win, {
+            type: 'warning',
+            title: '下载失败',
+            message: '软件内部下载更新失败',
+            detail: (dl.msg || '请检查网络') + '\n是否改用浏览器打开下载页？',
+            buttons: ['浏览器打开', '关闭'],
+            defaultId: 0
+          });
+          if (errRes.response === 0) shell.openExternal(info.releaseUrl);
+        }
+      }
+    } else if (res.response === 1) {
+      shell.openExternal(info.releaseUrl);
+    } else if (res.response === 2) {
+      setIgnoredVersion(info.latestVersion);
+    }
+  } catch (_) {
+    if (manual && win && !win.isDestroyed()) {
+      dialog.showMessageBox(win, {
+        type: 'warning',
+        title: '检查更新',
+        message: '暂时无法连接到 GitHub 检查更新，请检查网络后重试。',
+        buttons: ['确定']
+      });
+    }
+  }
+}
+
 function scheduleStartupCheck(getWin, delayMs) {
-  setTimeout(async () => {
+  setTimeout(() => {
     const win = typeof getWin === 'function' ? getWin() : null;
     if (!win || win.isDestroyed()) return;
-    try {
-      const info = await checkUpdate();
-      if (!info || getIgnoredVersion() === info.latestVersion) return;
-      if (win.isDestroyed()) return;
-
-      const res = await dialog.showMessageBox(win, {
-        type: 'info',
-        title: '发现新版本',
-        message: `发现新版本 ${info.latestTag}（当前 v${info.currentVersion}）`,
-        detail:
-          '更新内容：\n' +
-          formatNotes(info.notes) +
-          (info.assetName ? `\n\n对应安装包：${info.assetName}` : ''),
-        buttons: ['立即下载更新', '浏览器打开', '忽略此版本', '稍后'],
-        defaultId: 0,
-        cancelId: 3
-      });
-
-      if (res.response === 0 && info.downloadUrl) {
-        const targetExe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
-        const tmpPath = path.join(path.dirname(targetExe), path.basename(targetExe) + '.new');
-        win.setTitle('快捷拨号 · 通话后台（正在下载更新…）');
-        const dl = await downloadFile(info.downloadUrl, tmpPath);
-        if (dl.ok && process.platform === 'win32') {
-          replaceSelfAndRestart(dl.filePath);
-        } else {
-          if (!win.isDestroyed()) {
-            win.setTitle('快捷拨号 · 通话后台');
-            const errRes = await dialog.showMessageBox(win, {
-              type: 'warning',
-              title: '下载失败',
-              message: '软件内部下载更新失败',
-              detail: (dl.msg || '请检查网络') + '\n是否改用浏览器打开下载页？',
-              buttons: ['浏览器打开', '关闭'],
-              defaultId: 0
-            });
-            if (errRes.response === 0) shell.openExternal(info.releaseUrl);
-          }
-        }
-      } else if (res.response === 1) {
-        shell.openExternal(info.releaseUrl);
-      } else if (res.response === 2) {
-        setIgnoredVersion(info.latestVersion);
-      }
-    } catch (_) {}
+    promptUpdate(win, false);
   }, typeof delayMs === 'number' ? delayMs : 1500);
 }
 
-module.exports = { checkUpdate, downloadFile, scheduleStartupCheck, compareVersions };
+module.exports = { checkUpdate, downloadFile, promptUpdate, scheduleStartupCheck, compareVersions };

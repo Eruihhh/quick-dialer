@@ -6,10 +6,10 @@
 <title>快捷拨号 · 通话后台</title>
 <style>
   :root{
-    --bg:#F4F3EF; --card:#FFFFFF; --ink:#1B2430; --muted:#6B7280;
-    --line:#E8E5DE; --soft:#F8F7F3;
-    --brand:#17324F; --brand2:#2B5F8A; --ok:#12805C; --okbg:#E7F5EF;
-    --warn:#B45309; --warnbg:#FDF3E3; --graybg:#EEF0F3; --red:#B42318; --redbg:#FDECEA;
+    --bg:#F2F5F9; --card:#FFFFFF; --ink:#0F172A; --muted:#64748B;
+    --line:#E2E8F0; --soft:#F8FAFC;
+    --brand:#1E3A8A; --brand2:#2563EB; --ok:#059669; --okbg:#ECFDF5;
+    --warn:#D97706; --warnbg:#FFFBEB; --graybg:#F1F5F9; --red:#DC2626; --redbg:#FEF2F2;
   }
   *{box-sizing:border-box;margin:0;padding:0}
   html,body{height:100%}
@@ -24,12 +24,12 @@
 
   /* ── 登录 ── */
   .login-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;
-    background:radial-gradient(900px 500px at 15% -10%, #21486E 0%, #17324F 45%, #10243A 100%);}
-  .login-card{width:100%;max-width:380px;background:var(--card);border-radius:18px;padding:32px 28px 28px;
-    box-shadow:0 24px 60px rgba(6,18,32,.35);}
+    background:radial-gradient(1000px 520px at 15% -10%, #3B82F6 0%, #1E3A8A 48%, #0F172A 100%);}
+  .login-card{width:100%;max-width:390px;background:var(--card);border-radius:18px;padding:34px 30px 30px;
+    box-shadow:0 24px 60px rgba(15,23,42,.38);border:1px solid rgba(255,255,255,.15);}
   .brand{display:flex;align-items:center;gap:12px;margin-bottom:26px}
-  .logo{width:44px;height:44px;border-radius:12px;background:var(--brand);color:#fff;display:flex;
-    align-items:center;justify-content:center;font-weight:700;font-size:19px;flex:none;letter-spacing:0}
+  .logo{width:44px;height:44px;border-radius:12px;background:linear-gradient(135deg,#2563EB 0%,#4F46E5 100%);color:#fff;display:flex;
+    align-items:center;justify-content:center;font-weight:700;font-size:19px;flex:none;letter-spacing:0;box-shadow:0 6px 16px rgba(37,99,235,.32)}
   .brand h1{font-size:17px;font-weight:650;line-height:1.3}
   .brand p{font-size:12px;color:var(--muted);margin-top:2px}
   .login-card label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
@@ -43,9 +43,9 @@
   .err{color:var(--red);font-size:12px;margin-top:10px;min-height:18px}
 
   /* ── 主界面 ── */
-  .topbar{background:var(--brand);color:#fff;position:sticky;top:0;z-index:20;box-shadow:0 1px 0 rgba(0,0,0,.12)}
-  .topbar-in{max-width:1240px;margin:0 auto;padding:0 20px;height:58px;display:flex;align-items:center;gap:12px}
-  .topbar .logo{width:32px;height:32px;border-radius:9px;background:rgba(255,255,255,.14);font-size:15px}
+  .topbar{background:linear-gradient(90deg,#0F172A 0%,#1E3A8A 65%,#1D4ED8 100%);color:#fff;position:sticky;top:0;z-index:20;box-shadow:0 2px 12px rgba(15,23,42,.18)}
+  .topbar-in{max-width:1240px;margin:0 auto;padding:0 20px;height:60px;display:flex;align-items:center;gap:12px}
+  .topbar .logo{width:34px;height:34px;border-radius:10px;background:rgba(255,255,255,.16);font-size:15px;box-shadow:none}
   .topbar h1{font-size:15px;font-weight:650;letter-spacing:.2px}
   .topbar .sub{font-size:11px;color:rgba(255,255,255,.55);margin-left:2px}
   .spacer{flex:1}
@@ -73,7 +73,9 @@
   .filters .seg{display:flex;align-items:center;gap:6px}
 
   .kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:16px}
-  .kpi{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px 14px;position:relative;overflow:hidden}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 18px 14px;position:relative;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.04),0 2px 8px rgba(15,23,42,.03);transition:transform .15s,border-color .15s}
+  .kpi::before{content:"";position:absolute;left:0;top:0;right:0;height:3px;background:var(--brand2)}
+  .kpi:hover{transform:translateY(-1px);border-color:#CBD5E1}
   .kpi .k{font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px}
   .kpi .k i{width:7px;height:7px;border-radius:50%;background:var(--brand);display:inline-block}
   .kpi .k i.g{background:var(--ok)} .kpi .k i.o{background:#D97706} .kpi .k i.b{background:var(--brand2)} .kpi .k i.r{background:#C2410C}
@@ -81,8 +83,8 @@
   .kpi .v small{font-size:14px;font-weight:600;color:var(--muted);margin-left:2px}
   .kpi .d{font-size:11.5px;color:var(--muted);margin-top:5px}
 
-  .panel{background:var(--card);border:1px solid var(--line);border-radius:14px;margin-bottom:16px;overflow:hidden}
-  .ph{display:flex;align-items:center;gap:8px;padding:13px 16px;border-bottom:1px solid var(--line)}
+  .panel{background:var(--card);border:1px solid var(--line);border-radius:14px;margin-bottom:16px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.04),0 2px 8px rgba(15,23,42,.03)}
+  .ph{display:flex;align-items:center;gap:8px;padding:13px 16px;border-bottom:1px solid var(--line);background:#FAFCFF}
   .ph h2{font-size:13.5px;font-weight:650}
   .ph .hint{font-size:11.5px;color:var(--muted)}
   .ph .spacer{flex:1}
