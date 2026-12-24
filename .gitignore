@@ -1,0 +1,27 @@
+# 系统与编辑器
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# 环境变量与本地数据
+.env
+.env.local
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# Node.js / Electron
+node_modules/
+dist/
+out/
+
+# Android / Gradle 构建产物
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+# 临时输出
+output/

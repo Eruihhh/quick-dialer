@@ -1,0 +1,5 @@
+{
+  "port": 8730,
+  "password": "admin123",
+  "dataFile": "data.db"
+}

@@ -1,0 +1,47 @@
+{
+  "name": "quickdial-hub-viewer",
+  "version": "1.0.0",
+  "description": "快捷拨号 · 通话后台查看器（独立窗口，不经过浏览器）",
+  "main": "main.js",
+  "author": "",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable"
+  },
+  "devDependencies": {
+    "electron": "^31.3.1",
+    "electron-builder": "^24.13.3"
+  },
+  "build": {
+    "appId": "com.quickdial.hubviewer",
+    "productName": "快捷拨号后台查看",
+    "asar": true,
+    "directories": {
+      "output": "build-out"
+    },
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
+    "files": [
+      "main.js",
+      "package.json",
+      "build/icon.ico"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "portable": {
+      "artifactName": "快捷拨号后台查看.exe"
+    }
+  }
+}

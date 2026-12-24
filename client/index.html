@@ -1,0 +1,2007 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>快捷拨号</title>
+<style>
+  *{box-sizing:border-box}
+  body{
+    margin:0;font-family:-apple-system,BlinkMacSystemFont,"Microsoft YaHei","PingFang SC",system-ui,sans-serif;
+    background:#F7F7F5;color:#2C2C2A;-webkit-font-smoothing:antialiased;user-select:none;
+  }
+  .wrap{max-width:1100px;margin:0 auto;padding:20px 22px 40px}
+
+  .top{display:flex;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap}
+  h1{font-size:17px;font-weight:500;margin:0;white-space:nowrap}
+  .conn{display:flex;align-items:center;gap:6px;margin-left:auto}
+  input{
+    font-family:inherit;font-size:13px;padding:7px 10px;border:1px solid #D3D1C7;
+    border-radius:8px;background:#fff;color:#2C2C2A;outline:none;
+  }
+  input:focus{border-color:#185FA5}
+  #host{width:150px}
+  #port{width:74px;text-align:center}
+  .btn{
+    font-family:inherit;font-size:13px;padding:7px 14px;border-radius:8px;cursor:pointer;
+    border:1px solid #D3D1C7;background:#fff;color:#444441;
+  }
+  .btn:hover{background:#F1EFE8}
+  .btn.pri{background:#185FA5;border-color:#185FA5;color:#fff}
+  .btn.pri:hover{background:#0C447C}
+  .btn:disabled{opacity:.45;cursor:default}
+
+  .pill{
+    display:flex;align-items:center;gap:6px;font-size:12px;color:#5F5E5A;
+    background:#fff;border:1px solid #E8E7E3;border-radius:999px;padding:6px 12px;white-space:nowrap;
+  }
+  .dot{width:7px;height:7px;border-radius:50%;background:#B4B2A9}
+  .dot.ok{background:#1D9E75}
+  .dot.bad{background:#E24B4A}
+  .dot.busy{background:#EF9F27}
+
+  .stats{display:grid;grid-template-columns:repeat(5,1fr);gap:10px;margin-bottom:16px}
+  .stat{background:#fff;border:1px solid #E8E7E3;border-radius:12px;padding:12px 14px}
+  .stat b{display:block;font-size:21px;font-weight:500;line-height:1.15;font-variant-numeric:tabular-nums}
+  .stat span{font-size:11px;color:#888780;display:block;margin-top:3px}
+  .stat.g b{color:#0F6E56}
+
+  .cols{display:grid;grid-template-columns:1fr 330px;gap:14px;align-items:start}
+  @media(max-width:880px){.cols{grid-template-columns:1fr}}
+
+  .panel{background:#fff;border:1px solid #E8E7E3;border-radius:14px;overflow:hidden}
+  .ph{padding:11px 15px;border-bottom:1px solid #F1EFE8;display:flex;justify-content:space-between;align-items:center}
+  .ph h2{font-size:13px;font-weight:500;margin:0}
+  .ph span{font-size:12px;color:#B4B2A9}
+
+  /* 固定行高：虚拟滚动按它算位置，改这里要同步改 JS 里的 ROW_H */
+  .cust{display:flex;align-items:center;gap:10px;padding:12px 15px;border-bottom:1px solid #F1EFE8;
+        height:86px;box-sizing:border-box;overflow:hidden}
+  .cust:last-child{border-bottom:0}
+  .cust:hover{background:#FCFCFB}
+  .cust.done .cinfo,.cust.done .idx{opacity:.55}   /* 只淡化文字，按钮保持清晰 */
+  .idx{
+    flex:0 0 26px;text-align:right;font-size:11px;color:#C5C3BA;
+    font-variant-numeric:tabular-nums;align-self:center;line-height:1;
+  }
+  .acts{display:flex;align-items:center;gap:7px;flex:0 0 auto}
+  .mini.sm{font-size:11px;padding:4px 9px}
+  .mini.copy{color:#185FA5}
+  .cinfo{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center}
+  .cname{font-size:14px;font-weight:500;display:flex;align-items:center;gap:7px;line-height:20px}
+  .cmeta{font-size:12px;color:#888780;margin-top:2px;line-height:17px;min-height:17px;
+         overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .cnum{font-size:13px;color:#444441;margin-top:3px;line-height:18px;font-variant-numeric:tabular-nums;letter-spacing:.3px}
+
+  .tag{font-size:10px;padding:1px 6px;border-radius:4px;background:#F1EFE8;color:#5F5E5A;font-weight:400}
+  .tag.c{background:#E1F5EE;color:#0F6E56}
+  .tag.n{background:#FAEEDA;color:#854F0B}
+  .tag.x{background:#FCEBEB;color:#A32D2D}
+  .tag.m{background:#E8EDF3;color:#3C5A78}
+  .tag.s{background:#EFEFEF;color:#8A8A86}
+
+  .go{
+    flex:0 0 auto;background:#185FA5;color:#fff;border:0;font-family:inherit;
+    font-size:13px;font-weight:500;padding:9px 20px;border-radius:8px;cursor:pointer;
+  }
+  .go:hover{background:#0C447C}
+  .go:disabled{background:#B5D4F4;cursor:default}
+
+  .live{padding:16px 15px;text-align:center;border-bottom:1px solid #F1EFE8;display:none}
+  .live.on{display:block}
+  .live .n{font-size:22px;font-weight:500;font-variant-numeric:tabular-nums;letter-spacing:.5px}
+  .live .s{font-size:12px;color:#888780;margin-top:4px}
+  .live .t{font-size:26px;font-weight:500;color:#0F6E56;font-variant-numeric:tabular-nums;margin-top:6px}
+
+  .rec{display:flex;justify-content:space-between;gap:8px;padding:9px 15px;border-bottom:1px solid #F1EFE8;font-size:12px}
+  .rec:last-child{border-bottom:0}
+  .rec .l{color:#444441;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .rec .r{color:#888780;flex:0 0 auto;font-variant-numeric:tabular-nums}
+  .empty{padding:26px 15px;text-align:center;font-size:12px;color:#B4B2A9}
+
+  .ph .tools{display:flex;align-items:center;gap:8px}
+  /* 固定视口高度：虚拟滚动按可视区算，也免得搜索结果变少时列表跟着缩 */
+  /* overflow-anchor:none 必须加：虚拟滚动每帧换掉整段行，
+     浏览器会自作聪明按锚点补偿 scrollTop，表现出来就是滚轮一动跳一页 */
+  #list{height:calc(100vh - 300px);min-height:220px;overflow:auto;
+        overflow-anchor:none;overscroll-behavior:contain}
+  .pfoot{padding:9px 15px;border-top:1px solid #F1EFE8;font-size:11px;color:#B4B2A9;text-align:center}
+  .pfoot:empty{display:none}
+  .srch{
+    font-family:inherit;font-size:12px;padding:5px 9px;border:1px solid #E8E7E3;
+    border-radius:7px;background:#FCFCFB;color:#2C2C2A;outline:none;width:150px;
+  }
+  .srch:focus{border-color:#185FA5;background:#fff}
+  .mini{
+    font-family:inherit;font-size:12px;padding:5px 10px;border-radius:7px;cursor:pointer;
+    border:1px solid #D3D1C7;background:#fff;color:#444441;white-space:nowrap;
+  }
+  .mini:hover{background:#F1EFE8}
+  .mini.pri{background:#185FA5;border-color:#185FA5;color:#fff}
+  .mini.pri:hover{background:#0C447C}
+  .mini:disabled{opacity:.45;cursor:default}
+  .mini.danger{color:#A32D2D;border-color:#EFD3D2}
+  .mini.danger:hover:not(:disabled){background:#FCEBEB}
+
+  /* ── 批量选择条 + 行前复选框 ── */
+  .selbar{
+    display:flex;align-items:center;gap:10px;padding:7px 15px;
+    border-bottom:1px solid #F1EFE8;background:#FCFCFB;font-size:12px;color:#5F5E5A;
+  }
+  .selbar .grow{flex:1}
+  .ckall{display:flex;align-items:center;gap:6px;cursor:pointer;white-space:nowrap}
+  .ckall input{width:15px;height:15px;accent-color:#185FA5;cursor:pointer;margin:0}
+  .selstat{color:#185FA5;font-variant-numeric:tabular-nums}
+  .selstat.zero{color:#B4B2A9}
+  .ck{
+    flex:0 0 20px;display:flex;align-items:center;justify-content:center;
+    cursor:pointer;align-self:stretch;
+  }
+  .ck input{width:15px;height:15px;accent-color:#185FA5;cursor:pointer;margin:0;pointer-events:none}
+  .cust.sel{background:#EFF6FD}
+  .cust.sel:hover{background:#E6F0FA}
+
+  /* ── 拖入文件提示层 ── */
+  .dropmask{
+    position:fixed;inset:0;z-index:80;display:none;pointer-events:none;
+    background:rgba(24,95,165,.10);border:3px dashed #185FA5;
+    align-items:center;justify-content:center;
+  }
+  .dropmask.on{display:flex}
+  .dropmask .box{
+    background:#fff;border:1px solid #B5D4F4;border-radius:14px;
+    padding:20px 32px;text-align:center;box-shadow:0 12px 32px rgba(24,95,165,.18);
+  }
+  .dropmask .box b{display:block;font-size:15px;font-weight:500;color:#185FA5;margin-bottom:5px}
+  .dropmask .box span{font-size:12px;color:#888780}
+
+  /* ── 导入弹窗 ── */
+  .mask{
+    position:fixed;inset:0;background:rgba(44,44,42,.42);display:none;
+    align-items:center;justify-content:center;z-index:50;padding:24px;
+  }
+  .mask.on{display:flex}
+  .modal{
+    background:#fff;border-radius:14px;width:100%;max-width:880px;max-height:88vh;
+    display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.18);
+  }
+  .mh{padding:14px 18px;border-bottom:1px solid #F1EFE8;display:flex;align-items:center;gap:10px;flex:0 0 auto}
+  .mh h2{font-size:14px;font-weight:500;margin:0;white-space:nowrap}
+  .mh .sub{font-size:12px;color:#B4B2A9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mh .x{margin-left:auto;background:none;border:0;font-size:20px;line-height:1;color:#B4B2A9;cursor:pointer;padding:0 2px}
+  .mh .x:hover{color:#2C2C2A}
+  .mb{padding:14px 18px;overflow:auto;flex:1 1 auto}
+  .mf{padding:12px 18px;border-top:1px solid #F1EFE8;display:flex;gap:10px;justify-content:flex-end;align-items:center;flex:0 0 auto}
+  .mf .hint{margin-right:auto;font-size:12px;color:#888780}
+
+  .frow{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;font-size:12px;color:#5F5E5A}
+  .frow .sp{width:1px;height:16px;background:#E8E7E3;margin:0 4px}
+  select{
+    font-family:inherit;font-size:12px;padding:6px 8px;border:1px solid #D3D1C7;
+    border-radius:7px;background:#fff;color:#2C2C2A;outline:none;
+  }
+  select:focus{border-color:#185FA5}
+
+  .maps{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:14px}
+  @media(max-width:780px){.maps{grid-template-columns:repeat(2,1fr)}}
+  .maps>div{display:flex;flex-direction:column;gap:5px;min-width:0}
+  .maps label{font-size:11px;color:#888780}
+  .maps label b{color:#E24B4A;font-weight:400}
+  .maps label i{font-style:normal;color:#C5C3BA}
+  .maps select{width:100%}
+
+  .rc{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+  .rc span{font-size:11px;padding:4px 10px;border-radius:999px;background:#F1EFE8;color:#5F5E5A}
+  .rc span.bad{background:#FCEBEB;color:#A32D2D}
+  .rc span.ok{background:#E1F5EE;color:#0F6E56}
+  .rc span.biz{background:#FAEEDA;color:#854F0B}
+
+  .pvw{max-height:264px;overflow:auto;border:1px solid #F1EFE8;border-radius:9px}
+  table.pv{width:100%;border-collapse:collapse;font-size:12px}
+  table.pv th{
+    position:sticky;top:0;background:#FCFCFB;text-align:left;font-weight:400;
+    color:#888780;padding:7px 10px;border-bottom:1px solid #F1EFE8;white-space:nowrap;z-index:1;
+  }
+  table.pv td{
+    padding:6px 10px;border-bottom:1px solid #F7F7F5;color:#444441;
+    max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  }
+  table.pv tr:last-child td{border-bottom:0}
+  table.pv td.dim{color:#C5C3BA}
+  table.pv td.num{font-variant-numeric:tabular-nums;letter-spacing:.3px}
+  table.pv td.rt{text-align:right;color:#B4B2A9;font-variant-numeric:tabular-nums;width:44px}
+
+  /* ── 清除已拨弹窗 ── */
+  .modal.sm{max-width:540px}
+  .clrbig{font-size:13px;color:#444441;margin-bottom:12px}
+  .clrbig b{font-size:26px;font-weight:500;color:#A32D2D;font-variant-numeric:tabular-nums;margin-right:4px}
+  .clrrows{display:flex;flex-direction:column;gap:6px;margin-bottom:13px}
+  .clrrows>div{
+    display:flex;justify-content:space-between;font-size:12px;color:#5F5E5A;
+    background:#FCFCFB;border:1px solid #F1EFE8;border-radius:8px;padding:8px 11px;
+  }
+  .clrrows>div>span:last-child{color:#888780;font-variant-numeric:tabular-nums}
+  .chk{display:flex;align-items:center;gap:7px;font-size:12px;color:#444441;cursor:pointer;margin-bottom:11px}
+  .chk input{width:14px;height:14px;accent-color:#185FA5;cursor:pointer;margin:0}
+  .chk.off{color:#B4B2A9;cursor:default}
+  .tip{font-size:11px;color:#888780;line-height:1.75;background:#FAEEDA;border-radius:8px;padding:9px 11px}
+  .tip b{font-weight:500;color:#854F0B}
+
+  .toast{
+    position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(8px);
+    background:#2C2C2A;color:#fff;font-size:13px;padding:10px 18px;border-radius:9px;
+    opacity:0;pointer-events:none;transition:.18s;z-index:99;max-width:70vw;text-align:center;
+  }
+  .toast.on{opacity:1;transform:translateX(-50%) translateY(0)}
+  .toast.err{background:#A32D2D}
+
+  .foot{margin-top:14px;font-size:11px;color:#B4B2A9;line-height:1.8}
+  .mockbar{margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .mockon{
+    font-size:11px;color:#854F0B;background:#FAEEDA;border-radius:999px;
+    padding:4px 10px;line-height:1.4;
+  }
+  /* 剪贴板拨号：确认弹条 + 开关 */
+  .clipck{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:#6B6455;cursor:pointer;user-select:none}
+  .clipck input{accent-color:#2F6FB2}
+  /* 上报后台 */
+  .hubbar{margin-top:10px;padding-top:10px;border-top:1px dashed #E4E0D6;display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .hubbar input[type=text]{
+    height:28px;border:1px solid #E4E0D6;border-radius:8px;background:#fff;
+    padding:0 9px;font-size:12px;outline:none;color:#2C2C2A;
+  }
+  .hubbar input[type=text]:focus{border-color:#17324F}
+  .hubline{flex:1 1 100%;display:flex;gap:8px}
+  #hubUrl{flex:1;min-width:0}
+  #hubDev{width:120px;min-width:0}
+  .hublabel{font-size:12px;color:#6B6455;user-select:none}
+  .hubstate{font-size:11.5px;color:#8A8578}
+  .hubstate.ok{color:#12805C}
+  .hubstate.err{color:#B42318}
+  .clipbar{
+    position:fixed;top:14px;left:50%;transform:translate(-50%,-10px);
+    display:flex;align-items:center;gap:12px;max-width:92vw;
+    background:#17324F;color:#fff;border-radius:999px;
+    padding:10px 18px;font-size:13px;z-index:60;
+    box-shadow:0 6px 24px rgba(23,50,79,.28);
+    opacity:0;pointer-events:none;transition:opacity .18s,transform .18s;
+  }
+  .clipbar.on{opacity:1;transform:translate(-50%,0);pointer-events:auto}
+  .clipbar .cnum{font-weight:600;letter-spacing:.5px;white-space:nowrap}
+  .clipbar .cwho{opacity:.75;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .clipbar .cd{opacity:.6;font-size:11px;white-space:nowrap}
+  .clipbar .cb{
+    background:#fff;color:#17324F;border:none;border-radius:999px;
+    padding:5px 14px;font-size:12px;cursor:pointer;white-space:nowrap;
+  }
+  .clipbar .cb.ghost{background:rgba(255,255,255,.14);color:#fff}
+  .clipbar .cb:hover{opacity:.88}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div class="top">
+    <h1>快捷拨号</h1>
+    <div class="conn">
+      <input id="host" placeholder="手机 IP" value="">
+      <input id="port" placeholder="端口" value="8723">
+      <button class="btn pri" id="connect">连接</button>
+      <div class="pill"><span class="dot" id="dot"></span><span id="stText">未连接</span></div>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="stat"><b id="s1">0</b><span>今日拨号</span></div>
+    <div class="stat g"><b id="s2">0</b><span>已接通</span></div>
+    <div class="stat"><b id="s5">0</b><span>未接</span></div>
+    <div class="stat"><b id="s3">—</b><span>接通率</span></div>
+    <div class="stat"><b id="s4">—</b><span>平均时长</span></div>
+  </div>
+
+  <div class="cols">
+    <div class="panel">
+      <div class="ph">
+        <h2>客户列表</h2>
+        <div class="tools">
+          <input class="srch" id="search" placeholder="搜索姓名 / 公司 / 业务">
+          <button class="mini pri" id="btnImport">导入名单</button>
+          <span id="cnt"></span>
+        </div>
+      </div>
+      <div class="selbar">
+        <label class="ckall"><input type="checkbox" id="selAll">全选</label>
+        <span class="selstat zero" id="selStat">已选 0</span>
+        <span class="grow"></span>
+        <button class="mini danger" id="btnSelClear" disabled>清除选中</button>
+        <button class="mini" id="btnClear" title="把已拨过的号码从名单里清掉">清除已拨</button>
+      </div>
+      <div id="list"><div id="padTop"></div><div id="rows"></div><div id="padBot"></div></div>
+      <div class="pfoot" id="listFoot"></div>
+    </div>
+
+    <div>
+      <div class="panel" style="margin-bottom:14px">
+        <div class="ph"><h2>通话状态</h2><span id="modeTag">空闲</span></div>
+        <div class="live" id="live">
+          <div class="n" id="liveNum">—</div>
+          <div class="s" id="liveName"></div>
+          <div class="t" id="liveTime">0s</div>
+        </div>
+        <div class="ph" style="border-top:1px solid #F1EFE8"><h2>外呼记录</h2><span id="recnt"></span></div>
+        <div id="recs"></div>
+      </div>
+      <div class="foot">
+        手机端需先启动服务，屏幕上会显示 IP 与端口。<br>
+        首次使用请在手机 App 里授予「电话」和「通话状态」权限。
+        <div class="mockbar">
+          <button class="mini" id="btnMock">没有手机？用本机模拟</button>
+          <span class="mockon" id="mockOn" hidden>模拟端运行中，不会真的拨号</span>
+          <label class="clipck" title="复制手机号到剪贴板时，弹条确认后可直接拨出并计入名单">
+            <input type="checkbox" id="clipOn"> 剪贴板拨号
+          </label>
+        </div>
+        <div class="hubbar" title="通话记录自动上报到局域网后台（已内置，无需开启）；失败会自动补传">
+          <span class="hublabel">上报后台</span>
+          <input type="text" id="hubDev" placeholder="设备名" spellcheck="false">
+          <button class="mini" id="hubTest">测试连接</button>
+          <div class="hubline">
+            <input type="text" id="hubUrl" placeholder="后台地址" spellcheck="false">
+          </div>
+          <span class="hubstate" id="hubState"></span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="clipbar" id="clipBar">
+  <span>检测到号码</span>
+  <span class="cnum" id="clipNum"></span>
+  <span class="cwho" id="clipWho"></span>
+  <button class="cb" id="clipDial">拨号</button>
+  <button class="cb ghost" id="clipSkip">忽略</button>
+  <span class="cd" id="clipCd">10s</span>
+</div>
+
+<div class="mask" id="impMask">
+  <div class="modal">
+    <div class="mh">
+      <h2>导入客户名单</h2>
+      <span class="sub" id="impFile"></span>
+      <button class="x" id="impX" title="关闭">×</button>
+    </div>
+
+    <div class="mb">
+      <div class="frow">
+        <span>工作表</span>
+        <select id="impSheet"></select>
+        <span class="sp"></span>
+        <span>表头行</span>
+        <select id="impHeader"></select>
+        <span class="sp"></span>
+        <span>导入方式</span>
+        <select id="impMode">
+          <option value="merge">合并（号码已存在则补全空字段）</option>
+          <option value="append">追加（全部作为新客户）</option>
+          <option value="replace">覆盖（先清空现有客户）</option>
+        </select>
+      </div>
+
+      <div class="maps">
+        <div>
+          <label>电话 <b>*</b> <i>必选</i></label>
+          <select id="mapPhone"></select>
+        </div>
+        <div>
+          <label>姓名 <i>留空不填</i></label>
+          <select id="mapName"></select>
+        </div>
+        <div>
+          <label>公司 <i>留空不填</i></label>
+          <select id="mapCompany"></select>
+        </div>
+        <div>
+          <label>业务 <i>留空不填</i></label>
+          <select id="mapBusiness"></select>
+        </div>
+      </div>
+
+      <div class="rc" id="impStat"></div>
+      <div class="pvw"><table class="pv" id="impPrev"></table></div>
+    </div>
+
+    <div class="mf">
+      <span class="hint" id="impHint"></span>
+      <button class="btn" id="impCancel">取消</button>
+      <button class="btn pri" id="impOk">开始导入</button>
+    </div>
+  </div>
+</div>
+
+<div class="mask" id="clrMask">
+  <div class="modal sm">
+    <div class="mh">
+      <h2>清除已拨号码</h2>
+      <button class="x" id="clrX" title="关闭">×</button>
+    </div>
+    <div class="mb">
+      <div class="clrbig"><b id="clrNum">0</b>个已拨客户将被清出名单</div>
+      <div class="clrrows" id="clrRows"></div>
+      <label class="chk" id="clrExpWrap">
+        <input type="checkbox" id="clrExport">
+        同时导出成 Excel 留底（可选）
+      </label>
+      <label class="chk" id="clrRecWrap">
+        <input type="checkbox" id="clrRec" checked>
+        同时移除这些号码的外呼记录
+      </label>
+      <div class="tip" id="clrTip"></div>
+    </div>
+    <div class="mf">
+      <span class="hint" id="clrHint"></span>
+      <button class="btn" id="clrCancel">取消</button>
+      <button class="btn pri" id="clrOk">清除</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div class="dropmask" id="dropMask">
+  <div class="box">
+    <b>松开即可导入名单</b>
+    <span>支持 .xlsx / .xls / .csv</span>
+  </div>
+</div>
+
+<script>
+var CFG_KEY = 'qd.win.cfg';
+var DATA_KEY = 'qd.win.data';
+var SEED_KEY = 'qd.win.seeded';
+var HUB_DEFAULT_URL = 'http://192.168.1.6:8730';
+
+var TAG = {new:['未拨',''], connected:['已接通','c'], intent:['有意向','c'],
+           noanswer:['未接','n'], invalid:['空号','x'], called:['已拨','m'],
+           skip:['无需回拨','s']};
+
+var cfg = {host:'', port:'8723'};
+var customers = [];
+var records = [];
+var connected = false;
+var pending = null;
+var pollTimer = null;
+var pollBusy = false;      // 上一次请求还没回来就跳过这一拍，避免堆积
+var pollFails = 0;         // 连续失败次数
+var sawActive = false;
+
+function $(id){return document.getElementById(id)}
+function esc(s){return String(s).replace(/[&<>"]/g,function(m){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]})}
+function fmt(p){return String(p).replace(/(\d{3})(\d{4})(\d{4})/,'$1 $2 $3')}
+function pad(n){return n<10?'0'+n:''+n}
+
+function toast(msg, err){
+  var t=$('toast'); t.textContent=msg; t.className='toast on'+(err?' err':'');
+  clearTimeout(t._h); t._h=setTimeout(function(){t.className='toast'},2800);
+}
+
+// 4000 条时一次 stringify + 写入要 7ms 左右，改成合并写入，
+// 连续操作只落盘一次；关窗/切后台时强制写完，不会丢数据。
+var saveTimer = null, saveDirty = false;
+
+function save(){
+  saveDirty = true;
+  if(saveTimer) return;
+  saveTimer = setTimeout(flushSave, 150);
+}
+
+function flushSave(){
+  if(saveTimer){ clearTimeout(saveTimer); saveTimer = null; }
+  if(!saveDirty) return;
+  saveDirty = false;
+  try{
+    localStorage.setItem(CFG_KEY, JSON.stringify(cfg));
+    localStorage.setItem(DATA_KEY, JSON.stringify({customers:customers, records:records}));
+    localStorage.setItem(SEED_KEY, '1');   // 落过盘就不再塞示例数据
+  }catch(e){}
+}
+
+window.addEventListener('beforeunload', flushSave);
+document.addEventListener('visibilitychange', function(){ if(document.hidden) flushSave(); });
+
+function load(){
+  try{
+    var c = JSON.parse(localStorage.getItem(CFG_KEY) || 'null');
+    if(c && typeof c === 'object') cfg = Object.assign({host:'', port:'8723'}, c);
+  }catch(e){}
+  if(!cfg.hub || typeof cfg.hub !== 'object') cfg.hub = {};
+  if(!cfg.hub.url) cfg.hub.url = HUB_DEFAULT_URL;
+  cfg.hub.on = true;
+  delete cfg.hub.token;
+  try{
+    var d = JSON.parse(localStorage.getItem(DATA_KEY) || 'null');
+    if(d){ customers = d.customers || []; records = d.records || []; }
+  }catch(e){}
+  // 只有从没落过盘的全新环境才塞示例数据，否则清空后会“诈尸”
+  if(!customers.length && !localStorage.getItem(SEED_KEY)){
+    customers = [
+      {id:'c1', name:'张伟',   meta:'云启科技 · 采购经理',   phone:'13800138000', status:'new', demo:true},
+      {id:'c2', name:'李静',   meta:'和诚贸易 · 总经理',     phone:'13900139000', status:'new', demo:true},
+      {id:'c3', name:'王强',   meta:'锐思设计 · 项目负责人', phone:'13700137000', status:'new', demo:true},
+      {id:'c4', name:'陈晓芸', meta:'恒安物流 · 商务',       phone:'13600136000', status:'new', demo:true},
+      {id:'c5', name:'刘洋',   meta:'德茂建材 · 老板',       phone:'13500135000', status:'new', demo:true}
+    ];
+  }
+  $('host').value = cfg.host || '';
+  $('port').value = cfg.port || '8723';
+  $('clipOn').checked = !!cfg.clip;
+  $('hubUrl').value = cfg.hub.url || '';
+  $('hubDev').value = cfg.hub.dev || '';
+}
+
+function custView(c){
+  var name = c.name || '';
+  var comp = c.company || '';
+  var biz  = c.business || '';
+  var title;
+  if(name) title = name;
+  else if(comp){ title = comp; comp = ''; }   // 没名字就拿公司当标题，副标题不再重复
+  else title = fmt(c.phone);
+  var sub = [];
+  if(comp) sub.push(comp);
+  if(biz)  sub.push(biz);
+  if(!sub.length && c.meta) sub.push(c.meta);  // 兼容早期内置示例数据
+  return {title:title, sub:sub.join(' · ')};
+}
+
+function matchCust(c){
+  if(!KEY) return true;
+  var k = KEY.toLowerCase();
+  return String(c.name||'').toLowerCase().indexOf(k)>=0
+      || String(c.company||'').toLowerCase().indexOf(k)>=0
+      || String(c.business||'').toLowerCase().indexOf(k)>=0
+      || String(c.meta||'').toLowerCase().indexOf(k)>=0
+      || String(c.phone||'').indexOf(k)>=0;
+}
+
+var sel = {};          // 勾选中的客户 id
+var dragOn = false;    // 是否正在拖动多选
+var dragState = false; // 拖动统一置成的状态（按下那一刻决定）
+
+var ROW_H = 86;        // 行高，必须与 CSS 里 .cust 的 height 一致
+var OVER  = 8;         // 可视区上下各多画几行，滚动时不露白
+var hitList = [];      // 当前筛选结果，绘制和统计都复用它
+var painted = { s:-1, e:-1 };
+var raf = window.requestAnimationFrame || function(f){ return setTimeout(f, 16); };
+
+function rowHtml(c, i){
+  var tg=TAG[c.status]||TAG['new'];
+  var v=custView(c);
+  var mark='';
+  if(c.status==='new')         mark='<button class="mini sm" data-mark="'+c.id+'">标记已拨</button>';
+  else if(c.status==='called') mark='<button class="mini sm" data-mark="'+c.id+'">取消标记</button>';
+
+  var skipBtn = (c.status==='skip')
+    ? '<button class="mini sm" data-skip="'+c.id+'">恢复回拨</button>'
+    : '<button class="mini sm" data-skip="'+c.id+'">无需回拨</button>';
+
+  return '<div class="cust'+(c.status!=='new'?' done':'')+(sel[c.id]?' sel':'')+'" data-row="'+c.id+'">'+
+      '<label class="ck" data-sel="'+c.id+'"><input type="checkbox" data-box="'+c.id+'"'+(sel[c.id]?' checked':'')+'></label>'+
+      '<span class="idx">'+(i+1)+'</span>'+
+      '<div class="cinfo">'+
+        '<div class="cname">'+esc(v.title)+'<span class="tag '+tg[1]+'">'+tg[0]+'</span></div>'+
+        '<div class="cmeta">'+(v.sub?esc(v.sub):'')+'</div>'+
+        '<div class="cnum">'+fmt(c.phone)+'</div>'+
+      '</div>'+
+      '<div class="acts">'+
+        '<button class="mini sm copy" data-copy="'+c.id+'" title="复制号码">复制</button>'+
+        skipBtn+
+        mark+
+        '<button class="go" data-id="'+c.id+'">拨号</button>'+
+      '</div>'+
+    '</div>';
+}
+
+function render(){
+  // 清掉已经不在名单里的选中项（导入/清除/覆盖后可能残留）
+  var alive = {};
+  customers.forEach(function(c){ alive[c.id]=1; });
+  Object.keys(sel).forEach(function(id){ if(!alive[id]) delete sel[id]; });
+
+  hitList = customers.filter(matchCust);
+  painted = { s:-1, e:-1 };     // 强制重画
+  paintRows();
+  updateCounters();
+  syncSel();
+  renderRecs();
+  stats();
+}
+
+function updateCounters(){
+  var left=0;
+  customers.forEach(function(c){ if(c.status==='new') left++; });
+  var dialedN = customers.length - left;
+
+  $('cnt').textContent = KEY
+    ? hitList.length+' 条匹配'
+    : left+' 待拨 / '+customers.length+' 总';
+
+  $('btnClear').disabled = !dialedN;
+  $('btnClear').textContent = dialedN ? '清除已拨 '+dialedN : '清除已拨';
+}
+
+// 只画可视区那几十行，上下用占位块把高度撑开
+function paintRows(force){
+  var box = $('list');
+  var total = hitList.length;
+
+  if(!total){
+    painted = { s:0, e:0 };
+    box.scrollTop = 0;
+    $('padTop').style.height = '0px';
+    $('padBot').style.height = '0px';
+    $('rows').innerHTML = customers.length
+      ? '<div class="empty">没有匹配「'+esc(KEY)+'」的客户</div>'
+      : '<div class="empty">暂无客户，点右上角「导入名单」，或把 Excel 文件直接拖进窗口</div>';
+    return;
+  }
+
+  var vh  = box.clientHeight || 420;
+
+  // 列表变短（搜索、清除、覆盖导入）后，旧滚动位置可能已超出内容，先收回来
+  var maxTop = Math.max(0, total*ROW_H - vh);
+  if(box.scrollTop > maxTop) box.scrollTop = maxTop;
+
+  var top = box.scrollTop;
+  var s = Math.min(Math.max(0, Math.floor(top / ROW_H) - OVER), Math.max(0, total-1));
+  var e = Math.min(total, Math.ceil((top + vh) / ROW_H) + OVER);
+  if(!force && s===painted.s && e===painted.e) return;
+  painted = { s:s, e:e };
+
+  var out=[];
+  for(var i=s;i<e;i++) out.push(rowHtml(hitList[i], i));
+
+  $('rows').innerHTML = out.join('');
+  $('padTop').style.height = (s*ROW_H)+'px';
+  $('padBot').style.height = ((total-e)*ROW_H)+'px';
+}
+
+// 滚动只重画可见区，用 rAF 合并高频事件
+var scrolling = false;
+$('list').addEventListener('scroll', function(){
+  if(scrolling) return;
+  scrolling = true;
+  raf(function(){ scrolling=false; paintRows(); });
+});
+window.addEventListener('resize', function(){ paintRows(true); });
+
+// 单行状态变了只替换这一行，不整表重绘
+function refreshRow(id){
+  var c=null;
+  customers.forEach(function(x){ if(x.id===id) c=x; });
+  if(!c) return;
+
+  var i=-1;
+  for(var k=0;k<hitList.length;k++){
+    if(hitList[k].id===id){ i=k; break; }
+  }
+  if(i<0) return;
+
+  var row = document.querySelector('.cust[data-row="'+id+'"]');
+  if(row) row.outerHTML = rowHtml(c, i);
+}
+
+// 选中状态变了只改受影响的行，不整表重绘
+function setSel(id, on){
+  if(on) sel[id]=1; else delete sel[id];
+  var row = document.querySelector('.cust[data-row="'+id+'"]');
+  if(row){
+    if(on) row.classList.add('sel'); else row.classList.remove('sel');
+    var box = row.querySelector('input[data-box]');
+    if(box) box.checked = !!on;
+  }
+  syncSelSoon();
+}
+
+// 拖动时会连着改几十行，合并到每帧只算一次
+var selTick = false;
+function syncSelSoon(){
+  if(selTick) return;
+  selTick = true;
+  raf(function(){ selTick = false; syncSel(); });
+}
+
+function syncSel(){
+  var n=0;
+  customers.forEach(function(c){ if(sel[c.id]) n++; });
+
+  var s=$('selStat');
+  s.textContent = '已选 '+n;
+  s.className = 'selstat'+(n?'':' zero');
+
+  $('btnSelClear').disabled = !n;
+  $('btnSelClear').textContent = n ? '清除选中 '+n : '清除选中';
+
+  // 全选框只针对当前筛选出来的结果
+  var all = hitList.length>0, some=false;
+  for(var i=0;i<hitList.length;i++){
+    if(sel[hitList[i].id]) some=true; else all=false;
+  }
+  var b=$('selAll');
+  b.checked = all;
+  b.indeterminate = (!all && some);
+}
+
+function renderRecs(){
+  var r=$('recs'); r.innerHTML='';
+  var rs=records.slice().reverse().slice(0,20);
+  if(!rs.length) r.innerHTML='<div class="empty">还没有外呼</div>';
+  rs.forEach(function(x){
+    var tg=TAG[x.status]||TAG['noanswer'];
+    var d=document.createElement('div');
+    d.className='rec';
+    d.innerHTML='<span class="l">'+esc(x.name)+' · '+tg[0]+'</span>'+
+                '<span class="r">'+x.dur+'s '+esc(x.time||'')+'</span>';
+    r.appendChild(d);
+  });
+  $('recnt').textContent=records.length?records.length+' 条':'';
+}
+
+function stats(){
+  var today=new Date().toDateString();
+  var t=records.filter(function(x){return x.day===today});
+  var ok=t.filter(function(x){return x.status==='connected'||x.status==='intent'});
+  var sum=0; t.forEach(function(x){sum+=(x.dur||0)});
+  $('s1').textContent=t.length;
+  $('s2').textContent=ok.length;
+  $('s5').textContent=t.length-ok.length;
+  $('s3').textContent=t.length?Math.round(ok.length/t.length*100)+'%':'—';
+  $('s4').textContent=t.length?Math.round(sum/t.length)+'s':'—';
+}
+
+function setConn(ok, text){
+  connected = ok;
+  $('dot').className='dot '+(ok?'ok':'bad');
+  $('stText').textContent=text;
+}
+
+function connect(){
+  cfg.host = $('host').value.trim().replace(/^https?:\/\//,'').replace(/\/.*$/,'');
+  cfg.port = ($('port').value.trim()||'8723');
+  save();
+  if(!cfg.host){ toast('先填手机 IP', true); return; }
+
+  $('connect').disabled = true;
+  window.qd.ping(cfg.host, cfg.port).then(function(r){
+    $('connect').disabled = false;
+    if(r.ok){
+      setConn(true, '已连接 ' + cfg.host);
+      toast('已连接手机端');
+      startPoll(2000);
+    }else{
+      setConn(false, '连接失败');
+      toast(r.msg || '连接失败', true);
+      startPoll(3000);       // 后台继续探活，手机重新上线会自动连上
+    }
+  }).catch(function(e){
+    $('connect').disabled = false;
+    setConn(false, '连接失败');
+    toast(String(e && e.message || e), true);
+    startPoll(3000);
+  });
+}
+
+// 手动把「导入前就拨过」的号码标成已拨；再点一次撤销
+function markCalled(id){
+  var c=null;
+  customers.forEach(function(x){ if(x.id===id) c=x; });
+  if(!c) return;
+  c.status = (c.status==='called') ? 'new' : 'called';
+  save();
+  refreshRow(id);
+  updateCounters();
+  syncSel();
+}
+
+// 复制号码到剪贴板（纯数字，不带空格）
+function copyPhone(id){
+  var c=null;
+  customers.forEach(function(x){ if(x.id===id) c=x; });
+  if(!c) return;
+  var num = String(c.phone||'').replace(/\D/g,'');
+  if(!num){ toast('号码为空', true); return; }
+
+  // 自己写入剪贴板的内容不触发剪贴板拨号（与主进程的双重保险）
+  var done = function(){ clipIgnoreUntil = Date.now() + 5000; toast('已复制 '+fmt(num)); };
+  var fail = function(){ toast('复制失败，请手动复制', true); };
+
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(num).then(done).catch(function(){
+      window.qd.copyText(num).then(function(r){
+        if(r && r.ok) done(); else fail();
+      }).catch(fail);
+    });
+  } else {
+    window.qd.copyText(num).then(function(r){
+      if(r && r.ok) done(); else fail();
+    }).catch(fail);
+  }
+}
+
+// 无需回拨：标 skip，导出时排除；再点恢复
+function toggleSkip(id){
+  var c=null;
+  customers.forEach(function(x){ if(x.id===id) c=x; });
+  if(!c) return;
+  c.status = (c.status==='skip') ? 'new' : 'skip';
+  save();
+  refreshRow(id);
+  updateCounters();
+  syncSel();
+  if(c.status==='skip') toast('已标记「无需回拨」，导出时不包含');
+}
+
+function dial(id, btn){
+  if(!connected){
+    toast('与手机端连接中断，正在重试，稍候再拨', true);
+    if(!pollTimer) startPoll(2000);
+    return;
+  }
+  var c=null;
+  customers.forEach(function(x){if(x.id===id)c=x});
+  if(!c) return;
+
+  if(btn){ btn.disabled = true; btn.textContent = '拨号中'; }
+  window.qd.dial(cfg.host, cfg.port, c.phone, c.name).then(function(r){
+    if(btn){ btn.disabled = false; btn.textContent = '拨号'; }
+    if(r.ok){
+      pending = {id:c.id, name:(c.name||c.company||fmt(c.phone)), phone:c.phone, t0:Date.now(), resolvingAt:0};
+      sawActive = false;
+      showLive(c.name, c.phone, 0, '正在拨出');
+      toast('已发送，手机正在拨出');
+      startPoll(800);
+    }else{
+      toast('拨号失败：' + (r.msg || '未知错误'), true);
+    }
+  }).catch(function(e){
+    if(btn){ btn.disabled = false; btn.textContent = '拨号'; }
+    toast('请求异常：' + String(e && e.message || e), true);
+  });
+}
+
+function showLive(name, num, sec, state){
+  $('live').classList.add('on');
+  $('liveNum').textContent = fmt(num);
+  $('liveName').textContent = name;
+  $('liveTime').textContent = sec + 's';
+  $('modeTag').textContent = state;
+}
+
+function startPoll(ms){
+  if(pollTimer) clearInterval(pollTimer);
+  pollBusy = false;
+  pollFails = 0;
+  pollTimer = setInterval(tick, ms);
+}
+
+// 单次失败不当作断线：通话中手机可能短暂无响应。
+// 连续失败才降级显示，而且轮询不停，连上会自动恢复——不需要用户再点「连接」。
+function onPollFail(msg){
+  if(!connected) return;
+  pollFails++;
+  if(pollFails < 2) return;
+  setConn(false, '连接中断，重试中…');
+  $('dot').className = 'dot busy';
+}
+
+function tick(){
+  if(!cfg.host || pollBusy) return;
+  pollBusy = true;
+
+  // 通话中手机端可能更慢，给足 5 秒
+  window.qd.status(cfg.host, cfg.port, 5000).then(function(r){
+    pollBusy = false;
+    if(r.ok){
+      if(!connected){
+        setConn(true, '已连接 ' + cfg.host);
+        toast('连接已恢复');
+      }
+      pollFails = 0;
+      onStatus(r.data);
+    }else{
+      onPollFail(r.msg);
+    }
+  }).catch(function(e){
+    pollBusy = false;
+    onPollFail(e && e.message);
+  });
+}
+
+// 手机端状态说明（两代协议都认）：
+//   新（1.1+）：dialing → ringing（已拨出，系统分不清振铃/通话）→ idle
+//              挂断后有约 1 秒 resolving=true 正在查通话记录，最终给 answered + duration（纯通话秒数）
+//   老（1.0）：dialing → offhook（拨出即算）→ idle，只有 duration（含振铃），没有 answered/elapsed
+function onStatus(s){
+  if(!pending){
+    if(s.state === 'offhook' || s.state === 'ringing' || s.state === 'dialing'){
+      var lb0 = s.state === 'dialing' ? '正在拨出'
+              : (s.state === 'offhook' ? '通话中' : '已拨出（振铃/通话）');
+      var sec0 = (typeof s.elapsed === 'number') ? s.elapsed : (s.duration || 0);
+      showLive('—', s.number || '', sec0, lb0);
+    }
+    return;
+  }
+
+  var active = (s.state === 'dialing' || s.state === 'ringing' || s.state === 'offhook');
+  if(active){
+    sawActive = true;
+    var sec = (typeof s.elapsed === 'number') ? s.elapsed : (s.duration || 0);
+    var lb;
+    if(s.resolving){
+      lb = '正在确认结果…';
+      if(!pending.resolvingAt) pending.resolvingAt = Date.now();
+    }else if(s.state === 'dialing'){
+      lb = '正在拨出';
+    }else if(typeof s.elapsed === 'number'){
+      // 新手机端：振铃时间不算通话，只显示已拨出时长；接没接通等挂断后确认
+      lb = '已拨出（振铃/通话）';
+    }else{
+      lb = '通话中';     // 老手机端，保持原样
+    }
+    showLive(pending.name, pending.phone, sec, lb);
+    // 兜底：手机端卡在确认状态超过 6 秒（正常 1 秒内出结果），按未接通收尾，避免状态卡死
+    if(s.resolving && pending.resolvingAt && Date.now() - pending.resolvingAt > 6000){
+      finishCall({ dur: 0, answered: false });
+    }
+    return;
+  }
+
+  if(s.state === 'idle' && sawActive){
+    var d = s.duration || 0;
+    var hasAns = (s.answered === true || s.answered === false);
+    // 新手机端：answered 是挂断后查通话记录得到的真实结果（振铃/拒接不算接通）
+    // 老手机端：没有 answered，沿用旧规则 ≥2 秒算接通
+    finishCall(hasAns
+      ? { dur: d, answered: s.answered === true }
+      : { dur: d, answered: d >= 2 });
+    return;
+  }
+  if(s.state === 'idle' && !sawActive){
+    // 最后一种情况：这通电话在第一次轮询前就结束了（秒挂），新手机端此时已带 answered
+    if(s.answered === true || s.answered === false){
+      finishCall({ dur: s.duration || 0, answered: s.answered === true });
+      return;
+    }
+    if(Date.now() - pending.t0 > 12000){
+      finishCall({ dur: 0, answered: false });
+    }
+  }
+}
+
+function finishCall(res){
+  var answered = !!(res && res.answered);
+  // 未接通不记时长（通话时长只算真正接通后的时间，振铃不算）
+  var dur = answered ? Math.max(0, parseInt(res && res.dur, 10) || 0) : 0;
+  var st = answered ? 'connected' : 'noanswer';
+  var now = new Date();
+  records.push({
+    id: pending.id, name: pending.name, phone: pending.phone,
+    status: st, dur: dur,
+    day: now.toDateString(),
+    time: pad(now.getHours()) + ':' + pad(now.getMinutes()),
+    ts: now.getTime(),
+    rid: newRid()
+  });
+  hubQueueRecord(records[records.length - 1]);
+  customers.forEach(function(c){ if(c.id === pending.id) c.status = st });
+  pending = null; sawActive = false;
+  $('live').classList.remove('on');
+  $('modeTag').textContent = '空闲';
+  save(); render();
+  startPoll(2000);
+}
+
+/* ══════════════════════════════════════════════════════════
+   名单导入：选 Excel → 自动认列 → 预览 → 落库
+   规则：号码清洗后只认合法号段；公司/业务单元格为空则不写该字段
+   ══════════════════════════════════════════════════════════ */
+
+var KEY = '';
+
+var imp = null;        // 主进程回传的 {fileName, fileSize, sheets}
+var impGrid = [];      // 当前工作表二维数组
+var impH = 0;          // 表头所在行下标（0 基）
+var impPrev = null;    // 最近一次解析结果，供导入时复用
+
+var KW = {
+  phone:    ['电话','手机','号码','联系方式','联系电话','mobile','phone','tel','cell','whatsapp'],
+  name:     ['姓名','昵称','名字','联系人','客户名','称呼','name','contact'],
+  company:  ['公司','单位','企业','机构','客户名称','厂家','商行','company','corp','org'],
+  business: ['业务','主营','行业','产品','经营','范围','类目','标签','business','industry','product','trade']
+};
+
+function colName(i){
+  var s=''; i=i+1;
+  while(i>0){ var m=(i-1)%26; s=String.fromCharCode(65+m)+s; i=Math.floor((i-1)/26); }
+  return s;
+}
+
+function fmtSize(n){
+  if(!n) return '';
+  if(n<1024) return n+' B';
+  if(n<1048576) return Math.round(n/1024)+' KB';
+  return (n/1048576).toFixed(1)+' MB';
+}
+
+function optHtml(headers, cur, allowNone){
+  var h='';
+  if(allowNone || cur<0){
+    h += '<option value="-1"'+(cur<0?' selected':'')+'>'+
+         (allowNone?'（不导入）':'（请选择电话列）')+'</option>';
+  }
+  headers.forEach(function(t,i){
+    h += '<option value="'+i+'"'+(i===cur?' selected':'')+'>'+
+         colName(i)+' 列 · '+esc(String(t||'').trim()||'(空表头)')+'</option>';
+  });
+  return h;
+}
+
+function scoreRow(row){
+  var s=0;
+  row.forEach(function(cell){
+    var t=String(cell||'').trim().toLowerCase();
+    if(!t) return;
+    for(var k in KW){
+      KW[k].forEach(function(w){
+        if(t===w) s+=3;
+        else if(t.indexOf(w)>=0) s+=1;
+      });
+    }
+  });
+  return s;
+}
+
+// 表头行不一定在第 1 行，扫描前 15 行取“最像表头”的一行
+function detectHeaderRow(grid){
+  var best=0, bestScore=0, n=Math.min(grid.length,15);
+  for(var r=0;r<n;r++){
+    var s=scoreRow(grid[r]||[]);
+    if(s>bestScore){ bestScore=s; best=r; }
+  }
+  return bestScore>=3 ? best : 0;
+}
+
+function autoMap(headers, grid, h){
+  var map={phone:-1,name:-1,company:-1,business:-1};
+  var used={};
+  ['phone','name','company','business'].forEach(function(k){
+    for(var i=0;i<headers.length;i++){
+      if(used[i]) continue;
+      var t=String(headers[i]||'').trim().toLowerCase();
+      if(!t) continue;
+      var hit=false;
+      KW[k].forEach(function(w){ if(t===w || t.indexOf(w)>=0) hit=true; });
+      if(hit){ map[k]=i; used[i]=true; break; }
+    }
+  });
+  // 表头认不出来时，按数据形态找“最像手机号”的列兜底
+  if(map.phone<0){
+    var best=-1, bestN=0;
+    for(var c=0;c<headers.length;c++){
+      if(used[c]) continue;
+      var n=0, tot=0;
+      for(var r=h+1;r<Math.min(grid.length,h+80);r++){
+        var v=String((grid[r]||[])[c]||'').trim();
+        if(!v) continue;
+        tot++;
+        if(/^1\d{10}$/.test(v.replace(/\D/g,''))) n++;
+      }
+      if(tot && n/tot>0.6 && n>bestN){ bestN=n; best=c; }
+    }
+    if(best>=0){ map.phone=best; used[best]=true; }
+  }
+  return map;
+}
+
+// 单个片段 → 号码数组（处理 +86、粘连、座机）
+function segPhones(seg){
+  var d=seg.replace(/\D/g,'');
+  if(!d) return [];
+  if(d.length===13 && d.slice(0,2)==='86') d=d.slice(2);
+  if(/^1\d{10}$/.test(d)) return [d];          // 手机号
+  if(/^0\d{9,11}$/.test(d)) return [d];        // 带区号座机
+  if(d.length>11 && d.length%11===0){          // 一格挤了两个号且无分隔符
+    var out=[];
+    for(var i=0;i<d.length;i+=11){
+      var p=d.substr(i,11);
+      if(!/^1\d{10}$/.test(p)) return [];
+      out.push(p);
+    }
+    return out;
+  }
+  return [];
+}
+
+function extractPhones(raw){
+  var s=String(raw==null?'':raw).replace(/\u00a0/g,' ').trim();
+  if(!s) return [];
+  s = s.replace(/^\s*(?:\+|00)\s*86[\s\-]*/,'');            // 去掉 +86 / 0086 前缀
+  s = s.replace(/[（(【\[{「]/g,' ').replace(/[）)】\]}」]/g,' ');
+  s = s.replace(/(?:转|ext\.?|extension)\s*\d+/ig,' ');     // 去掉分机号
+  var out=[];
+  // 只按“明确的多个号码分隔符”拆，空格和横杠留给后面统一剥掉
+  s.split(/[,，;；、\/\\+~～|\n\r]+/).forEach(function(seg){
+    if(!seg) return;
+    out = out.concat(segPhones(seg));
+  });
+  return out;
+}
+
+// 占位符统一按“空”处理 —— 留空就不写
+function cleanTxt(v){
+  var s=String(v==null?'':v).replace(/\u00a0/g,' ').trim();
+  if(!s) return '';
+  if(/^[-—–_\/\\.。*xX×]+$/.test(s)) return '';
+  if(s==='无' || s==='暂无' || s==='N/A' || s==='n/a') return '';
+  return s;
+}
+
+function collect(){
+  var headers = impGrid[impH] || [];
+  var map = {
+    phone:    parseInt($('mapPhone').value,10),
+    name:     parseInt($('mapName').value,10),
+    company:  parseInt($('mapCompany').value,10),
+    business: parseInt($('mapBusiness').value,10)
+  };
+  var stat={rows:0, ok:0, noPhone:0, badPhone:0, dup:0, cCnt:0, bCnt:0, both:0};
+  var list=[], seen={};
+
+  if(isNaN(map.phone) || map.phone<0) return {list:[], stat:stat, err:'请先指定哪一列是电话'};
+
+  for(var r=impH+1; r<impGrid.length; r++){
+    var row = impGrid[r] || [];
+    var hasAny=false;
+    for(var j=0;j<row.length;j++){ if(String(row[j]||'').trim()){ hasAny=true; break; } }
+    if(!hasAny) continue;
+    stat.rows++;
+
+    var cell = row[map.phone];
+    if(!String(cell==null?'':cell).trim()){ stat.noPhone++; continue; }
+
+    var phones = extractPhones(cell);
+    if(!phones.length){ stat.badPhone++; continue; }
+
+    var name = map.name>=0     ? cleanTxt(row[map.name])     : '';
+    var comp = map.company>=0  ? cleanTxt(row[map.company])  : '';
+    var biz  = map.business>=0 ? cleanTxt(row[map.business]) : '';
+
+    phones.forEach(function(p){
+      var ex = seen[p];
+      if(ex){                       // 同号码只留一条，空字段互相补齐
+        stat.dup++;
+        if(!ex.name && name) ex.name = name;
+        if(!ex.company && comp) ex.company = comp;
+        if(!ex.business && biz) ex.business = biz;
+        return;
+      }
+      var rec={phone:p, name:name, company:comp, business:biz};
+      seen[p]=rec;
+      list.push(rec);
+    });
+  }
+
+  list.forEach(function(x){
+    if(x.company) stat.cCnt++;
+    if(x.business) stat.bCnt++;
+    if(x.company && x.business) stat.both++;
+  });
+  stat.ok = list.length;
+  return {list:list, stat:stat};
+}
+
+function paint(){
+  var r = collect();
+  impPrev = r;
+  var st = r.stat;
+  var s = $('impStat');
+
+  if(r.err){
+    s.innerHTML = '<span class="bad">'+esc(r.err)+'</span>';
+    $('impPrev').innerHTML = '<tr><td class="dim">选定电话列后这里会显示预览</td></tr>';
+    $('impOk').disabled = true;
+    $('impHint').textContent = '';
+    return;
+  }
+
+  var h='';
+  h += '<span class="ok">可导入 '+st.ok+' 条</span>';
+  h += '<span>数据行 '+st.rows+'</span>';
+  if(st.cCnt) h += '<span class="biz">识别到公司 '+st.cCnt+' 条</span>';
+  if(st.bCnt) h += '<span class="biz">识别到业务 '+st.bCnt+' 条</span>';
+  if(st.both) h += '<span>公司+业务齐全 '+st.both+' 条</span>';
+  if(st.noPhone)  h += '<span class="bad">无号码 '+st.noPhone+' 行（跳过）</span>';
+  if(st.badPhone) h += '<span class="bad">号码无法识别 '+st.badPhone+' 行（跳过）</span>';
+  if(st.dup)      h += '<span>同号重复 '+st.dup+' 条（合并）</span>';
+  s.innerHTML = h;
+
+  var t='<tr><th>#</th><th>电话</th><th>姓名</th><th>公司</th><th>业务</th></tr>';
+  r.list.slice(0,8).forEach(function(x,i){
+    t += '<tr><td class="rt">'+(i+1)+'</td>'+
+         '<td class="num">'+esc(x.phone)+'</td>'+
+         '<td'+(x.name?'':' class="dim"')+'>'+esc(x.name||'—')+'</td>'+
+         '<td'+(x.company?'':' class="dim"')+'>'+esc(x.company||'—')+'</td>'+
+         '<td'+(x.business?'':' class="dim"')+'>'+esc(x.business||'—')+'</td></tr>';
+  });
+  if(!r.list.length) t += '<tr><td colspan="5" class="dim">没有解析出有效号码</td></tr>';
+  $('impPrev').innerHTML = t;
+
+  $('impOk').disabled = !r.list.length;
+  $('impHint').textContent = r.list.length
+    ? '表里空着的公司 / 业务，导入后仍是空白'
+    : '';
+}
+
+function bindMaps(){
+  var headers = impGrid[impH] || [];
+  var m = autoMap(headers, impGrid, impH);
+  $('mapPhone').innerHTML    = optHtml(headers, m.phone, false);
+  $('mapName').innerHTML     = optHtml(headers, m.name, true);
+  $('mapCompany').innerHTML  = optHtml(headers, m.company, true);
+  $('mapBusiness').innerHTML = optHtml(headers, m.business, true);
+  paint();
+}
+
+function loadSheet(i){
+  var sh = imp.sheets[i];
+  impGrid = (sh && sh.grid) || [];
+  impH = detectHeaderRow(impGrid);
+
+  var opt='';
+  for(var r=0;r<Math.min(impGrid.length,12);r++){
+    opt += '<option value="'+r+'">第 '+(r+1)+' 行</option>';
+  }
+  $('impHeader').innerHTML = opt || '<option value="0">第 1 行</option>';
+  $('impHeader').value = String(impH);
+
+  bindMaps();
+}
+
+function openImport(){
+  $('btnImport').disabled = true;
+  window.qd.pickSheet().then(function(r){
+    $('btnImport').disabled = false;
+    if(!r || r.canceled) return;
+    if(!r.ok){ toast(r.msg || '读取失败', true); return; }
+    showImport(r);
+  }).catch(function(e){
+    $('btnImport').disabled = false;
+    toast('打开文件失败：'+String(e && e.message || e), true);
+  });
+}
+
+// 拖文件进来时直接用路径读，不经过选择框
+function importFromPath(filePath){
+  $('btnImport').disabled = true;
+  window.qd.readSheet(filePath).then(function(r){
+    $('btnImport').disabled = false;
+    if(!r || !r.ok){ toast((r && r.msg) || '读取失败', true); return; }
+    showImport(r);
+  }).catch(function(e){
+    $('btnImport').disabled = false;
+    toast('读取失败：'+String(e && e.message || e), true);
+  });
+}
+
+// 选文件和拖文件最终都走这里
+function showImport(r){
+  imp = r;
+  $('impFile').textContent = r.fileName + (r.fileSize ? ' · ' + fmtSize(r.fileSize) : '');
+
+  $('impSheet').innerHTML = r.sheets.map(function(s,i){
+    return '<option value="'+i+'">'+esc(s.name)+'（'+s.grid.length+' 行）</option>';
+  }).join('');
+
+  // 默认选第一张有数据的工作表
+  var pick = 0;
+  for(var i=0;i<r.sheets.length;i++){
+    if(r.sheets[i].grid.length>1){ pick=i; break; }
+  }
+  $('impSheet').value = String(pick);
+  loadSheet(pick);
+  $('impMask').classList.add('on');
+}
+
+function closeImport(){
+  $('impMask').classList.remove('on');
+  imp=null; impGrid=[]; impPrev=null;
+}
+
+function doImport(){
+  var r = impPrev;
+  if(!r || !r.list || !r.list.length){ toast('没有可导入的有效号码', true); return; }
+
+  var mode = $('impMode').value;
+  if(mode==='replace'){
+    if(customers.length && !confirm('覆盖导入会先清空现有 '+customers.length+' 个客户，确定继续？')) return;
+    customers = [];
+  }
+
+  // 还停留在内置演示数据时，首次导入直接替换掉，免得混进假号码
+  if(customers.length && customers.every(function(c){ return c.demo; })) customers = [];
+
+  var idx={};
+  customers.forEach(function(c){ idx[c.phone]=c; });
+
+  var dedupe = (mode!=='append');
+  var added=0, updated=0, seq=0, stamped=Date.now().toString(36);
+
+  r.list.forEach(function(n){
+    var old = dedupe ? idx[n.phone] : null;
+    if(old){
+      var ch=false;
+      if(!old.name && n.name){ old.name=n.name; ch=true; }
+      if(!old.company && n.company){ old.company=n.company; ch=true; }
+      if(!old.business && n.business){ old.business=n.business; ch=true; }
+      if(old.status==null){ old.status='new'; ch=true; }
+      if(ch) updated++;
+      return;
+    }
+    var c={
+      id:'i'+stamped+'_'+(seq++),
+      name:n.name||'',
+      company:n.company||'',
+      business:n.business||'',
+      phone:n.phone,
+      status:'new'
+    };
+    customers.push(c);
+    idx[c.phone]=c;
+    added++;
+  });
+
+  save();
+  KEY=''; $('search').value='';
+  render();
+  closeImport();
+
+  var msg='导入完成：新增 '+added+' 条';
+  if(updated) msg += '，补全 '+updated+' 条';
+  toast(msg);
+}
+
+/* ══════════════════════════════════════════════════════════
+   清除已拨：导出是可选项，不导出就直接清
+   ══════════════════════════════════════════════════════════ */
+
+function dialedList(){
+  return customers.filter(function(c){ return c.status && c.status!=='new'; });
+}
+
+function openClear(){
+  var d = dialedList();
+  if(!d.length){ toast('还没有拨过的号码'); return; }
+
+  $('clrNum').textContent = d.length;
+
+  var phones={};
+  d.forEach(function(c){ if(!phones[c.phone]) phones[c.phone]=1; });
+  var detail = records.filter(function(r){ return phones[r.phone]; });
+
+  // 无需回拨的号码：导出时排除
+  var skipPhones = {};
+  d.forEach(function(c){ if(c.status==='skip') skipPhones[c.phone]=1; });
+  var expCustomers = d.filter(function(c){ return c.status!=='skip'; });
+  var expDetail = detail.filter(function(r){ return !skipPhones[r.phone]; });
+
+  var cnt={};
+  d.forEach(function(c){ cnt[c.status]=(cnt[c.status]||0)+1; });
+
+  var rows='';
+  Object.keys(TAG).forEach(function(k){
+    if(!cnt[k]) return;
+    if(k==='skip') return;                 // 单独一行说明，避免重复
+    rows += '<div><span>'+TAG[k][0]+'</span><span>'+cnt[k]+' 个</span></div>';
+  });
+  if(cnt.skip) rows += '<div><span>无需回拨（不导出）</span><span>'+cnt.skip+' 个</span></div>';
+  rows += '<div><span>可导出内容</span><span>'+expCustomers.length+' 个客户 · '+expDetail.length+' 条外呼明细</span></div>';
+  $('clrRows').innerHTML = rows;
+
+  // 没有外呼记录就没得清，勾选框置灰
+  $('clrRec').checked = detail.length>0;
+  $('clrRec').disabled = !detail.length;
+  $('clrRecWrap').className = 'chk' + (detail.length?'':' off');
+
+  // 没有可导出的内容（全是无需回拨）时，导出勾选框也置灰
+  var canExp = expCustomers.length>0;
+  $('clrExport').checked = false;
+  $('clrExport').disabled = !canExp;
+  $('clrExpWrap').className = 'chk' + (canExp?'':' off');
+
+  $('clrHint').textContent = '';
+  updateClearUi();
+  $('clrMask').classList.add('on');
+}
+
+// 勾选「导出」时才切换按钮文案与提示，避免误以为必须导出
+function updateClearUi(){
+  var doExp = $('clrExport').checked && !$('clrExport').disabled;
+  var hasRec = !$('clrRec').disabled;
+  $('clrOk').textContent = doExp ? '导出并清除' : '直接清除';
+  $('clrHint').textContent = doExp
+    ? (hasRec ? '表格存到桌面，文件名带日期' : '这些号码没有外呼记录')
+    : '';
+  $('clrTip').innerHTML = doExp
+    ? '会先导出成 Excel，<b>导出成功才真正删除</b>；导出取消或失败，一条都不会删。'
+    : '不导出，直接从名单里清掉。<b>此操作不可撤销</b>，需要留底请勾上「同时导出」。';
+}
+
+function closeClear(){
+  $('clrMask').classList.remove('on');
+}
+
+// 记录里的 day 是 toDateString()（Wed Dec 02 2026），导出时转成 2026-12-02
+var MON = {Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',
+           Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12'};
+function isoDay(s){
+  var m = /^[A-Za-z]{3} ([A-Za-z]{3}) (\d{1,2}) (\d{4})$/.exec(String(s||''));
+  if(!m) return String(s||'');
+  return m[3]+'-'+(MON[m[1]]||'01')+'-'+pad(parseInt(m[2],10));
+}
+
+function buildExport(dialed, detail){
+  // 「无需回拨」的号码不导出
+  var exp = dialed.filter(function(c){ return c.status !== 'skip'; });
+  var expPhones = {};
+  exp.forEach(function(c){ expPhones[c.phone] = 1; });
+
+  var aoa = [['电话','姓名','公司','业务','状态','拨打次数','最后时长(秒)','最后拨打']];
+  exp.forEach(function(c){
+    var cs = detail.filter(function(r){ return r.phone===c.phone; });
+    var last = cs.length ? cs[cs.length-1] : null;
+    aoa.push([
+      c.phone,
+      c.name || '',
+      c.company || '',
+      c.business || '',
+      (TAG[c.status]||['—'])[0],
+      cs.length,
+      last ? (last.dur || 0) : 0,
+      last ? ((isoDay(last.day)+' '+(last.time||'')).trim()) : ''
+    ]);
+  });
+
+  var aoa2 = [['电话','姓名','结果','时长(秒)','日期','时间']];
+  detail.forEach(function(r){
+    if(!expPhones[r.phone]) return;   // skip 号码的明细也不导出
+    aoa2.push([
+      r.phone || '',
+      r.name || '',
+      (TAG[r.status]||['—'])[0],
+      r.dur || 0,
+      isoDay(r.day),
+      r.time || ''
+    ]);
+  });
+
+  return [{ name:'已拨客户', aoa:aoa }, { name:'外呼明细', aoa:aoa2 }];
+}
+
+function doClear(){
+  var dialed = dialedList();
+  if(!dialed.length){ toast('还没有拨过的号码'); closeClear(); return; }
+
+  var phones={};
+  dialed.forEach(function(c){ phones[c.phone]=1; });
+  var detail = records.filter(function(r){ return phones[r.phone]; });
+  var alsoRec = $('clrRec').checked && !$('clrRec').disabled;
+  var doExp   = $('clrExport').checked && !$('clrExport').disabled;
+
+  var expCustomers = dialed.filter(function(c){ return c.status!=='skip'; });
+
+  function doDelete(){
+    customers = customers.filter(function(c){ return !phones[c.phone]; });
+    if(alsoRec) records = records.filter(function(x){ return !phones[x.phone]; });
+    save();
+    KEY=''; $('search').value='';
+    render();
+    closeClear();
+  }
+
+  // 没勾导出，或没有可导出的内容 → 直接清
+  if(!doExp || !expCustomers.length){
+    doDelete();
+    toast('已清除 '+dialed.length+' 条号码');
+    return;
+  }
+
+  var d = new Date();
+  var stamp = d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+
+  $('clrOk').disabled = true;
+  window.qd.saveXlsx({
+    title: '导出已拨号码',
+    defaultPath: '已拨号码_'+stamp+'.xlsx',
+    sheets: buildExport(dialed, detail)
+  }).then(function(r){
+    $('clrOk').disabled = false;
+
+    if(!r || r.canceled) return;                       // 取消 → 不删
+    if(!r.ok){ toast(r.msg || '导出失败，未清除', true); return; }
+
+    doDelete();
+    toast('已导出 '+expCustomers.length+' 条并清除，文件：'+r.fileName);
+  }).catch(function(e){
+    $('clrOk').disabled = false;
+    toast('导出异常，未清除：'+String(e && e.message || e), true);
+  });
+}
+
+/* ── 勾选清除：不管拨没拨过，选中的直接清 ── */
+function clearSelected(){
+  var ids=[], phones={}, n=0;
+  customers.forEach(function(c){
+    if(!sel[c.id]) return;
+    ids.push(c.id); phones[c.phone]=1; n++;
+  });
+  if(!n){ toast('先勾选要清除的号码'); return; }
+
+  var msg = '确定从名单里清除这 '+n+' 个号码？\n\n';
+  msg += '这些号码的外呼记录会一并移除，操作不可撤销。';
+  if(!confirm(msg)) return;
+
+  customers = customers.filter(function(c){ return !sel[c.id]; });
+  records = records.filter(function(r){ return !phones[r.phone]; });
+  sel = {};
+  save();
+  render();
+  toast('已清除 '+n+' 个号码');
+}
+
+$('btnClear').addEventListener('click', openClear);
+$('clrX').addEventListener('click', closeClear);
+$('clrCancel').addEventListener('click', closeClear);
+$('clrOk').addEventListener('click', doClear);
+$('clrMask').addEventListener('click', function(e){ if(e.target===this) closeClear() });
+$('clrExport').addEventListener('change', updateClearUi);
+$('btnSelClear').addEventListener('click', clearSelected);
+
+/* ── 列表内事件统一委托，避免每次重绘重复绑定 ── */
+$('list').addEventListener('click', function(e){
+  // 复选框状态在 mousedown 里已经改好，这里吞掉默认的再次切换
+  if(e.target.closest('input[data-box]')){ e.preventDefault(); return; }
+
+  var b = e.target.closest('button');
+  if(!b) return;
+  if(b.hasAttribute('data-id'))   return dial(b.getAttribute('data-id'), b);
+  if(b.hasAttribute('data-copy')) return copyPhone(b.getAttribute('data-copy'));
+  if(b.hasAttribute('data-skip')) return toggleSkip(b.getAttribute('data-skip'));
+  if(b.hasAttribute('data-mark')) return markCalled(b.getAttribute('data-mark'));
+});
+
+// 按下复选框开始拖选，按住鼠标划过其他行即可连续多选
+$('list').addEventListener('mousedown', function(e){
+  var ck = e.target.closest('.ck');
+  if(!ck) return;
+  e.preventDefault();
+  var id = ck.getAttribute('data-sel');
+  if(!id) return;
+  dragState = !sel[id];
+  dragOn = true;
+  setSel(id, dragState);
+});
+
+$('list').addEventListener('mouseover', function(e){
+  if(!dragOn) return;
+  var ck = e.target.closest('.ck');
+  if(!ck) return;
+  var id = ck.getAttribute('data-sel');
+  if(!id) return;
+  if((!!sel[id]) !== dragState) setSel(id, dragState);
+});
+
+document.addEventListener('mouseup', function(){ dragOn = false; });
+
+// 全选：只作用于当前搜索结果
+$('selAll').addEventListener('change', function(){
+  var on = this.checked;
+  hitList.forEach(function(c){ if(on) sel[c.id]=1; else delete sel[c.id]; });
+  paintRows(true);     // 只重画可见的几十行
+  syncSel();
+});
+
+/* ── 拖文件进窗口直接导入 ── */
+var dropDepth = 0;
+
+function hasFiles(e){
+  var d = e.dataTransfer;
+  if(!d || !d.types) return false;
+  for(var i=0;i<d.types.length;i++){ if(d.types[i]==='Files') return true; }
+  return false;
+}
+function dropShow(on){ $('dropMask').classList.toggle('on', !!on); }
+
+window.addEventListener('dragenter', function(e){
+  if(!hasFiles(e)) return;
+  e.preventDefault();
+  dropDepth++;
+  dropShow(true);
+});
+window.addEventListener('dragover', function(e){
+  if(!hasFiles(e)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'copy';
+});
+window.addEventListener('dragleave', function(e){
+  if(!hasFiles(e)) return;
+  dropDepth = Math.max(0, dropDepth-1);
+  if(!dropDepth) dropShow(false);
+});
+window.addEventListener('drop', function(e){
+  if(!hasFiles(e)) return;
+  e.preventDefault();
+  dropDepth = 0; dropShow(false);
+
+  var f = e.dataTransfer.files && e.dataTransfer.files[0];
+  if(!f) return;
+  if(!/\.(xlsx|xls|csv)$/i.test(f.name || '')){
+    toast('只支持 .xlsx / .xls / .csv 文件', true);
+    return;
+  }
+  var p = f.path || '';
+  if(!p && window.qd.pathForFile){
+    try { p = window.qd.pathForFile(f) || ''; } catch(err) {}
+  }
+  if(!p){ toast('读不到文件路径，请点「导入名单」按钮', true); return; }
+  importFromPath(p);
+});
+
+
+$('btnImport').addEventListener('click', openImport);
+$('impX').addEventListener('click', closeImport);
+$('impCancel').addEventListener('click', closeImport);
+$('impOk').addEventListener('click', doImport);
+$('impMask').addEventListener('click', function(e){ if(e.target===this) closeImport() });
+$('impSheet').addEventListener('change', function(){ loadSheet(parseInt(this.value,10)) });
+$('impHeader').addEventListener('change', function(){ impH=parseInt(this.value,10); bindMaps() });
+['mapPhone','mapName','mapCompany','mapBusiness'].forEach(function(id){
+  $(id).addEventListener('change', paint);
+});
+var searchTimer = null;
+$('search').addEventListener('input', function(){
+  var v = this.value.trim();
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(function(){
+    KEY = v;
+    $('list').scrollTop = 0;
+    render();
+  }, 120);
+});
+document.addEventListener('keydown', function(e){
+  if(e.key!=='Escape') return;
+  if($('impMask').classList.contains('on')) closeImport();
+  else if($('clrMask').classList.contains('on')) closeClear();
+});
+
+/* ── 本机模拟端开关（替代原来的 mock-phone.bat 黑窗口）── */
+var mockOn = false;
+
+function toggleMock(){
+  if(mockOn){
+    window.qd.mockStop().then(function(){
+      mockOn = false;
+      $('btnMock').textContent = '没有手机？用本机模拟';
+      $('mockOn').hidden = true;
+      if(cfg.host==='127.0.0.1'){
+        if(pollTimer){ clearInterval(pollTimer); pollTimer=null; }
+        setConn(false, '未连接');
+        $('live').classList.remove('on');
+        $('modeTag').textContent = '空闲';
+      }
+      toast('模拟端已停止');
+    });
+    return;
+  }
+
+  var port = parseInt($('port').value.trim(), 10) || 8723;
+  $('btnMock').disabled = true;
+  window.qd.mockStart(port).then(function(r){
+    $('btnMock').disabled = false;
+    if(!r.ok){ toast(r.msg || '模拟端启动失败', true); return; }
+
+    mockOn = true;
+    $('btnMock').textContent = '停止模拟';
+    $('mockOn').hidden = false;
+    $('host').value = '127.0.0.1';
+    $('port').value = String(r.port);
+    connect();
+  }).catch(function(e){
+    $('btnMock').disabled = false;
+    toast('启动失败：'+String(e && e.message || e), true);
+  });
+}
+
+$('btnMock').addEventListener('click', toggleMock);
+
+$('connect').addEventListener('click', connect);
+$('host').addEventListener('keydown', function(e){ if(e.key==='Enter') connect() });
+$('port').addEventListener('keydown', function(e){ if(e.key==='Enter') connect() });
+
+/* ── 剪贴板拨号：主进程识别到手机号 → 弹条确认 → 复用现有拨号流程 ── */
+var clipIgnoreUntil = 0;   // 本程序刚写入剪贴板的内容，5 秒内不触发
+var clipBarTimer = null;
+var clipBarNum = '';
+var clipBarId = null;
+
+function showClipBar(num){
+  if(pending){ toast('通话中，忽略剪贴板号码'); return; }
+  var c = null;
+  customers.forEach(function(x){
+    if(String(x.phone||'').replace(/\D/g,'') === num) c = x;
+  });
+  clipBarNum = num;
+  clipBarId = c ? c.id : null;
+  $('clipNum').textContent = fmt(num);
+  $('clipWho').textContent = c && (c.name || c.company)
+    ? ('（' + (c.name || c.company) + '）')
+    : '（名单外，拨出后自动计入）';
+  $('clipBar').classList.add('on');
+  var left = 10;
+  $('clipCd').textContent = left + 's';
+  if(clipBarTimer) clearInterval(clipBarTimer);
+  clipBarTimer = setInterval(function(){
+    left--;
+    if(left <= 0){ hideClipBar(); return; }
+    $('clipCd').textContent = left + 's';
+  }, 1000);
+}
+
+function hideClipBar(){
+  if(clipBarTimer){ clearInterval(clipBarTimer); clipBarTimer = null; }
+  $('clipBar').classList.remove('on');
+}
+
+$('clipDial').addEventListener('click', function(){
+  var num = clipBarNum, id = clipBarId;
+  hideClipBar();
+  if(!num) return;
+  if(!id){
+    // 名单外号码：自动加入再拨，通话结果照常写进记录
+    id = 'c' + Date.now();
+    customers.push({id:id, name:'', company:'', business:'', phone:num, status:'new'});
+    save(); render();
+    toast('已加入名单 ' + fmt(num));
+  }
+  dial(id, null);
+});
+$('clipSkip').addEventListener('click', hideClipBar);
+
+window.qd.onClipNumber(showClipBar);
+
+$('clipOn').addEventListener('change', function(){
+  cfg.clip = $('clipOn').checked;
+  save();
+  window.qd.clipWatch(cfg.clip);
+  toast(cfg.clip ? '剪贴板拨号已开启，复制手机号即可触发' : '剪贴板拨号已关闭');
+});
+
+/* ══════════════════════════════════════════════════════════
+   上报后台：通话结束把记录推到局域网后台（以后可换公网地址）
+   - outbox 队列存 localStorage，发失败的留着重试，不丢
+   - 服务端按 (设备, rid) 去重，补传历史可放心重复推
+   ══════════════════════════════════════════════════════════ */
+var OUTBOX_KEY = 'qd.win.outbox';
+var outbox = [];
+try{ outbox = JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]') || []; }catch(e){ outbox = []; }
+var hubBusy = false, hubTimer = null, hubFails = 0, hubLastOk = 0;
+
+function newRid(){
+  return 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+}
+function hashStr(s){
+  var h = 5381;
+  for(var i=0;i<s.length;i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+function recRid(r){
+  if(r.rid) return r.rid;
+  return 'h' + hashStr([r.id||'', r.phone||'', r.day||'', r.time||'', r.dur||0].join('|'));
+}
+function recTs(r){
+  if(r.ts && r.ts > 1e12) return r.ts;
+  var t = Date.parse((r.day || '') + ' ' + (r.time || ''));
+  return isNaN(t) ? Date.now() : t;
+}
+function hubPack(r){
+  return {
+    rid: recRid(r),
+    name: r.name || '',
+    phone: r.phone || '',
+    status: r.status || '',
+    dur: Math.max(0, parseInt(r.dur, 10) || 0),
+    ts: recTs(r)
+  };
+}
+function saveOutbox(){
+  try{ localStorage.setItem(OUTBOX_KEY, JSON.stringify(outbox)); }catch(e){}
+}
+function hubUrl(){
+  return String((cfg.hub && cfg.hub.url) || '').trim().replace(/\/+$/, '');
+}
+function hubReady(){
+  return !!(hubUrl() && String((cfg.hub && cfg.hub.dev) || '').trim());
+}
+function hubDeviceId(){
+  if(!cfg.hub.devid){
+    cfg.hub.devid = 'd-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6);
+    save();
+  }
+  return cfg.hub.devid;
+}
+function setHubState(text, cls){
+  var el = $('hubState');
+  el.textContent = text;
+  el.className = 'hubstate' + (cls ? ' ' + cls : '');
+}
+function hubStatusLine(extra){
+  if(!hubUrl()){ setHubState('请填写后台地址', 'err'); return; }
+  if(!String(cfg.hub.dev || '').trim()){ setHubState('请填写设备名', 'err'); return; }
+  if(extra){ setHubState(extra, outbox.length ? '' : 'ok'); return; }
+  setHubState(outbox.length ? ('已连接 · 待传 ' + outbox.length + ' 条') : '已连接 · 全部已上报', outbox.length ? '' : 'ok');
+}
+function scheduleHubFlush(ms){
+  if(!hubReady()){ hubStatusLine(); return; }
+  if(hubTimer || hubBusy) return;
+  hubTimer = setTimeout(function(){ hubTimer = null; hubFlush(); }, ms);
+}
+function hubFail(msg){
+  hubFails++;
+  var wait = Math.min(60, 10 * hubFails);
+  setHubState('上报失败：' + msg + '（' + wait + ' 秒后重试）', 'err');
+  if(hubTimer){ clearTimeout(hubTimer); hubTimer = null; }
+  hubTimer = setTimeout(function(){ hubTimer = null; hubFlush(); }, wait * 1000);
+}
+function hubFlush(){
+  if(hubBusy || !hubReady()){ hubStatusLine(); return; }
+  hubBusy = true;
+  if(hubTimer){ clearTimeout(hubTimer); hubTimer = null; }
+  var batch = outbox.slice(0, 200);
+  var p;
+  if(batch.length){
+    p = window.qd.hubPost(hubUrl(), '/api/report', {
+      deviceId: hubDeviceId(),
+      deviceName: String(cfg.hub.dev || '').trim(),
+      records: batch.map(hubPack)
+    });
+  } else {
+    p = window.qd.hubPost(hubUrl(), '/api/heartbeat', {
+      deviceId: hubDeviceId(),
+      deviceName: String(cfg.hub.dev || '').trim()
+    });
+  }
+  p.then(function(r){
+    hubBusy = false;
+    if(r && r.ok && r.data && r.data.ok){
+      hubFails = 0;
+      hubLastOk = Date.now();
+      if(batch.length){
+        var acc = {};
+        if(Array.isArray(r.data.accepted)){
+          r.data.accepted.forEach(function(id){ acc[id] = 1; });
+        } else {
+          batch.forEach(function(b){ acc[b.rid] = 1; });
+        }
+        outbox = outbox.filter(function(x){ return !acc[x.rid]; });
+        saveOutbox();
+      }
+      hubStatusLine();
+      if(outbox.length) scheduleHubFlush(80);
+    } else {
+      hubFail((r && (r.msg || (r.data && r.data.msg))) || '后台无响应');
+    }
+  }).catch(function(e){
+    hubBusy = false;
+    hubFail(e && e.message || String(e));
+  });
+}
+function hubQueueRecord(r){
+  if(!hubReady()){ hubStatusLine(); return; }
+  var p = hubPack(r);
+  var has = outbox.some(function(x){ return x.rid === p.rid; });
+  if(!has){ outbox.push(p); saveOutbox(); }
+  hubStatusLine();
+  scheduleHubFlush(150);
+}
+function hubEnqueueHistory(){
+  var have = {};
+  outbox.forEach(function(x){ have[x.rid] = 1; });
+  var added = 0;
+  records.forEach(function(r){
+    var p = hubPack(r);
+    if(!have[p.rid]){ outbox.push(p); have[p.rid] = 1; added++; }
+  });
+  if(added) saveOutbox();
+  return added;
+}
+function syncHubCfg(){
+  if(!cfg.hub) cfg.hub = {};
+  cfg.hub.on = true;
+  cfg.hub.url = $('hubUrl').value.trim();
+  cfg.hub.dev = $('hubDev').value.trim();
+}
+function hubSettingsChanged(){
+  syncHubCfg();
+  save();
+  if(!hubReady()){ hubStatusLine(); return; }
+  hubFails = 0; hubLastOk = 0;
+  hubEnqueueHistory();
+  setHubState('正在连接后台…', '');
+  if(!hubBusy) hubFlush();
+}
+
+$('hubUrl').addEventListener('change', hubSettingsChanged);
+$('hubDev').addEventListener('change', hubSettingsChanged);
+$('hubUrl').addEventListener('keydown', function(e){ if(e.key === 'Enter') this.blur(); });
+$('hubDev').addEventListener('keydown', function(e){ if(e.key === 'Enter') this.blur(); });
+$('hubTest').addEventListener('click', function(){
+  syncHubCfg();
+  save();
+  if(!hubUrl()){ setHubState('请先填后台地址', 'err'); toast('请先填后台地址', true); return; }
+  var btn = $('hubTest');
+  btn.disabled = true;
+  setHubState('正在测试连接…', '');
+  window.qd.hubPing(hubUrl()).then(function(r){
+    btn.disabled = false;
+    if(r && r.ok && r.data && r.data.ok){
+      var n = hubEnqueueHistory();
+      if(hubReady()){
+        toast('连接成功' + (n ? '，正在补传 ' + n + ' 条历史记录' : ''));
+        hubLastOk = 0; hubFails = 0;
+        hubFlush();
+      } else {
+        toast('连接成功，请填写设备名');
+        hubStatusLine();
+      }
+    } else {
+      var msg = (r && (r.msg || (r.data && r.data.msg))) || '连接失败';
+      setHubState('连接失败：' + msg, 'err');
+      toast('连接失败：' + msg, true);
+    }
+  }).catch(function(e){
+    btn.disabled = false;
+    setHubState('连接失败：' + (e && e.message || e), 'err');
+  });
+});
+
+// 心跳：空闲时约每分钟报一次在线状态；有积压就顺带重试
+setInterval(function(){
+  if(document.hidden) return;
+  if(!hubReady() || hubBusy || hubTimer) return;
+  if(Date.now() - hubLastOk >= 55000) hubFlush();
+}, 10000);
+
+load(); render();
+
+// 设备名默认取电脑名
+window.qd.hostname().then(function(h){
+  if(h && !$('hubDev').value){
+    $('hubDev').value = h;
+    if(!cfg.hub.dev){ cfg.hub.dev = h; save(); }
+  }
+  hubStatusLine();
+  if(hubReady()) scheduleHubFlush(600);
+});
+hubStatusLine();
+
+// 启动时若有保存的地址，自动连一次
+if(cfg.host){
+  setTimeout(connect, 400);
+}
+// 上次开着剪贴板拨号，这次启动直接续上
+if(cfg.clip){
+  window.qd.clipWatch(true);
+}
+</script>
+</body>
+</html>
