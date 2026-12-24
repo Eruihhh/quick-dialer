@@ -2,11 +2,18 @@ package com.quickdial
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
+import android.widget.Toast
 import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -28,6 +35,8 @@ object UpdateChecker {
         val latestVersion: String,
         val releaseTag: String,
         val downloadUrl: String,
+        val assetName: String,
+        val isDirectApk: Boolean,
         val notes: String
     )
 
@@ -81,12 +90,86 @@ object UpdateChecker {
                 AlertDialog.Builder(activity)
                     .setTitle("发现新版本")
                     .setMessage(detail)
-                    .setPositiveButton("前往下载") { _, _ -> openUrl(activity, info.downloadUrl) }
+                    .setPositiveButton(if (info.isDirectApk) "立即下载更新" else "前往下载") { _, _ ->
+                        if (info.isDirectApk) {
+                            startDownloadAndInstall(activity, info)
+                        } else {
+                            openUrl(activity, info.downloadUrl)
+                        }
+                    }
                     .setNeutralButton("忽略此版本") { _, _ -> setIgnored(activity, info.latestVersion) }
                     .setNegativeButton("稍后", null)
                     .show()
             }
         }.start()
+    }
+
+    private fun startDownloadAndInstall(activity: Activity, info: UpdateInfo) {
+        val appCtx = activity.applicationContext
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !appCtx.packageManager.canRequestPackageInstalls()
+        ) {
+            Toast.makeText(activity, "请先允许「安装未知应用」权限后重试", Toast.LENGTH_LONG).show()
+            try {
+                val intent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${appCtx.packageName}")
+                )
+                activity.startActivity(intent)
+            } catch (_: Exception) {}
+            return
+        }
+
+        val dm = appCtx.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+        if (dm == null) {
+            openUrl(activity, info.downloadUrl)
+            return
+        }
+
+        try {
+            val fileName = info.assetName.ifBlank { "quickdial-${info.latestVersion}.apk" }
+            val req = DownloadManager.Request(Uri.parse(info.downloadUrl))
+                .setTitle("快捷拨号 v${info.latestVersion}")
+                .setDescription("正在下载更新包…")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalFilesDir(appCtx, Environment.DIRECTORY_DOWNLOADS, fileName)
+                .setMimeType("application/vnd.android.package-archive")
+
+            val downloadId = dm.enqueue(req)
+            Toast.makeText(activity, "已开始后台下载，完成后自动打开安装界面", Toast.LENGTH_SHORT).show()
+
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context, intent: Intent) {
+                    val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+                    if (id != downloadId) return
+                    try { appCtx.unregisterReceiver(this) } catch (_: Exception) {}
+                    val uri = dm.getUriForDownloadedFile(downloadId)
+                    if (uri == null) {
+                        Toast.makeText(appCtx, "下载失败，请稍后重试", Toast.LENGTH_SHORT).show()
+                        return
+                    }
+                    val install = Intent(Intent.ACTION_VIEW).apply {
+                        setDataAndType(uri, "application/vnd.android.package-archive")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    try {
+                        appCtx.startActivity(install)
+                    } catch (_: Exception) {
+                        Toast.makeText(appCtx, "无法打开安装界面，请在通知栏点击安装包安装", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+
+            val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                appCtx.registerReceiver(receiver, filter)
+            }
+        } catch (_: Exception) {
+            openUrl(activity, info.downloadUrl)
+        }
     }
 
     private fun fetchLatest(currentVersion: String): UpdateInfo? {
@@ -104,9 +187,10 @@ object UpdateChecker {
             val json = JSONObject(body)
             val tag = json.optString("tag_name", "").trim()
             val htmlUrl = json.optString("html_url", FALLBACK_URL).ifBlank { FALLBACK_URL }
-            val notes = json.optString("notes", json.optString("body", "")).trim()
+            val notes = json.optString("body", "").trim()
 
             var apkUrl = ""
+            var apkName = ""
             var apkVersion = ""
             val assets = json.optJSONArray("assets")
             if (assets != null) {
@@ -115,6 +199,7 @@ object UpdateChecker {
                     val name = a.optString("name", "")
                     if (name.endsWith(".apk", ignoreCase = true)) {
                         apkUrl = a.optString("browser_download_url", "")
+                        apkName = name
                         val m = APK_VER_PATTERN.matcher(name)
                         if (m.find()) {
                             apkVersion = m.group(1) ?: ""
@@ -124,7 +209,7 @@ object UpdateChecker {
                 }
             }
 
-            // 优先按 APK 文件名中的版本号（如 quickdial-1.2.apk）比较，避免和桌面端 Release Tag 混淆误报
+            // 优先按 APK 文件名中的版本号（如 quickdial-1.3.apk）比较，避免和桌面端 Release Tag 混淆误报
             val latestVer = apkVersion.ifBlank { tag.removePrefix("v").removePrefix("V") }
             if (latestVer.isBlank()) return null
 
@@ -133,6 +218,8 @@ object UpdateChecker {
                 latestVersion = latestVer,
                 releaseTag = tag,
                 downloadUrl = apkUrl.ifBlank { htmlUrl },
+                assetName = apkName,
+                isDirectApk = apkUrl.isNotBlank(),
                 notes = notes
             )
         } catch (_: Exception) {

@@ -1,7 +1,7 @@
 'use strict';
-// ── GitHub Releases 自动检测更新（零第三方依赖） ─────────────
-// 每次启动时后台请求最新版本信息，网络异常或超时静默跳过，不阻塞主界面。
+// ── GitHub Releases 自动检测更新 & 软件内部下载替换（零第三方依赖） ──
 const { app, dialog, shell } = require('electron');
+const { spawn } = require('child_process');
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
@@ -10,6 +10,7 @@ const REPO = 'Eruihhh/quick-dialer';
 const API_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
 const FALLBACK_URL = `https://github.com/${REPO}/releases/latest`;
 const DEFAULT_TIMEOUT_MS = 5000;
+const DOWNLOAD_IDLE_TIMEOUT_MS = 30000;
 
 function parseVersion(v) {
   const cleaned = String(v || '').trim().replace(/^[vV]/, '').split('-', 1)[0];
@@ -122,6 +123,89 @@ function httpsGetJson(url, timeoutMs, redirectsLeft) {
   });
 }
 
+function downloadFile(url, destPath, redirectsLeft) {
+  const maxRedirects = typeof redirectsLeft === 'number' ? redirectsLeft : 6;
+  return new Promise((resolve) => {
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch (_) {
+      resolve({ ok: false, msg: '下载地址无效' });
+      return;
+    }
+
+    const req = https.request(
+      {
+        protocol: parsed.protocol,
+        hostname: parsed.hostname,
+        port: parsed.port || 443,
+        path: parsed.pathname + parsed.search,
+        method: 'GET',
+        timeout: DOWNLOAD_IDLE_TIMEOUT_MS,
+        agent: false,
+        headers: { 'User-Agent': `quick-dialer-viewer/${app.getVersion()}` }
+      },
+      (res) => {
+        if (
+          res.statusCode >= 300 &&
+          res.statusCode < 400 &&
+          res.headers.location &&
+          maxRedirects > 0
+        ) {
+          res.resume();
+          const nextUrl = new URL(res.headers.location, url).toString();
+          resolve(downloadFile(nextUrl, destPath, maxRedirects - 1));
+          return;
+        }
+        if (res.statusCode !== 200) {
+          res.resume();
+          resolve({ ok: false, msg: `下载失败（HTTP ${res.statusCode}）` });
+          return;
+        }
+        const out = fs.createWriteStream(destPath);
+        res.pipe(out);
+        res.on('error', (e) => {
+          out.destroy();
+          try { fs.unlinkSync(destPath); } catch (_) {}
+          resolve({ ok: false, msg: e.message });
+        });
+        out.on('error', (e) => {
+          res.destroy();
+          try { fs.unlinkSync(destPath); } catch (_) {}
+          resolve({ ok: false, msg: e.message });
+        });
+        out.on('finish', () => resolve({ ok: true, filePath: destPath }));
+      }
+    );
+    req.on('timeout', () => req.destroy(new Error('下载超时')));
+    req.on('error', (e) => resolve({ ok: false, msg: e.message }));
+    req.end();
+  });
+}
+
+function replaceSelfAndRestart(newFilePath) {
+  const currentExe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+  const batPath = path.join(app.getPath('temp'), 'quickdial-viewer-update.bat');
+  const script = [
+    '@echo off',
+    'chcp 65001 >nul',
+    'timeout /t 2 /nobreak >nul',
+    `move /y "${newFilePath}" "${currentExe}" >nul`,
+    `start "" "${currentExe}"`,
+    'del "%~f0"'
+  ].join('\r\n');
+  fs.writeFileSync(batPath, script, 'utf8');
+  const child = spawn('cmd.exe', ['/c', batPath], {
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true
+  });
+  child.unref();
+  setTimeout(() => {
+    try { app.quit(); } catch (_) {}
+  }, 400);
+}
+
 async function checkUpdate() {
   const currentVersion = String(app.getVersion() || '0.0.0');
   const data = await httpsGetJson(API_URL, DEFAULT_TIMEOUT_MS, 3);
@@ -142,6 +226,7 @@ async function checkUpdate() {
     latestTag,
     latestVersion,
     releaseUrl: data.html_url || FALLBACK_URL,
+    downloadUrl: (preferred && preferred.browser_download_url) || '',
     assetName: (preferred && preferred.name) || '',
     notes: String(data.body || '').trim()
   };
@@ -170,18 +255,39 @@ function scheduleStartupCheck(getWin, delayMs) {
           '更新内容：\n' +
           formatNotes(info.notes) +
           (info.assetName ? `\n\n对应安装包：${info.assetName}` : ''),
-        buttons: ['前往下载', '忽略此版本', '稍后'],
+        buttons: ['立即下载更新', '浏览器打开', '忽略此版本', '稍后'],
         defaultId: 0,
-        cancelId: 2
+        cancelId: 3
       });
 
-      if (res.response === 0) {
-        shell.openExternal(info.releaseUrl);
+      if (res.response === 0 && info.downloadUrl) {
+        const targetExe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
+        const tmpPath = path.join(path.dirname(targetExe), path.basename(targetExe) + '.new');
+        win.setTitle('快捷拨号 · 通话后台（正在下载更新…）');
+        const dl = await downloadFile(info.downloadUrl, tmpPath);
+        if (dl.ok && process.platform === 'win32') {
+          replaceSelfAndRestart(dl.filePath);
+        } else {
+          if (!win.isDestroyed()) {
+            win.setTitle('快捷拨号 · 通话后台');
+            const errRes = await dialog.showMessageBox(win, {
+              type: 'warning',
+              title: '下载失败',
+              message: '软件内部下载更新失败',
+              detail: (dl.msg || '请检查网络') + '\n是否改用浏览器打开下载页？',
+              buttons: ['浏览器打开', '关闭'],
+              defaultId: 0
+            });
+            if (errRes.response === 0) shell.openExternal(info.releaseUrl);
+          }
+        }
       } else if (res.response === 1) {
+        shell.openExternal(info.releaseUrl);
+      } else if (res.response === 2) {
         setIgnoredVersion(info.latestVersion);
       }
     } catch (_) {}
   }, typeof delayMs === 'number' ? delayMs : 1500);
 }
 
-module.exports = { checkUpdate, scheduleStartupCheck, compareVersions };
+module.exports = { checkUpdate, downloadFile, scheduleStartupCheck, compareVersions };

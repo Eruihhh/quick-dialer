@@ -380,6 +380,21 @@
   }
   .clipbar .cb.ghost{background:rgba(255,255,255,.14);color:#fff}
   .clipbar .cb:hover{opacity:.9}
+
+  /* ── 软件内部更新弹窗 ── */
+  .upd-notes{
+    background:var(--surface-sub);border:1px solid var(--border);border-radius:10px;
+    padding:11px 13px;font-size:12.5px;color:var(--text-2);line-height:1.7;
+    white-space:pre-wrap;max-height:180px;overflow:auto;margin-bottom:12px;
+  }
+  .upd-meta{font-size:12px;color:var(--text-3);margin-bottom:10px;display:flex;justify-content:space-between;gap:8px}
+  .upd-prog-wrap{display:none;margin-top:4px}
+  .upd-prog-wrap.on{display:block}
+  .upd-bar{height:8px;background:#E2E8F0;border-radius:999px;overflow:hidden}
+  .upd-bar-fill{height:100%;width:0%;background:linear-gradient(90deg,#2563EB,#4F46E5);border-radius:999px;transition:width .12s linear}
+  .upd-prog-txt{display:flex;justify-content:space-between;font-size:11.5px;color:var(--text-3);margin-top:6px;font-variant-numeric:tabular-nums}
+  .upd-err{display:none;margin-top:8px;font-size:12px;color:var(--bad);background:var(--bad-soft);border:1px solid #FECACA;border-radius:8px;padding:8px 10px}
+  .upd-err.on{display:block}
 </style>
 </head>
 <body>
@@ -569,6 +584,37 @@
       <span class="hint" id="clrHint"></span>
       <button class="btn" id="clrCancel">取消</button>
       <button class="btn pri" id="clrOk">清除</button>
+    </div>
+  </div>
+</div>
+
+<div class="mask" id="updMask">
+  <div class="modal sm">
+    <div class="mh">
+      <h2 id="updTitle">发现新版本</h2>
+      <span class="sub" id="updSub"></span>
+      <button class="x" id="updX" title="关闭">×</button>
+    </div>
+    <div class="mb">
+      <div class="upd-meta">
+        <span id="updAsset"></span>
+        <span id="updSize"></span>
+      </div>
+      <div class="upd-notes" id="updNotes"></div>
+      <div class="upd-prog-wrap" id="updProgWrap">
+        <div class="upd-bar"><div class="upd-bar-fill" id="updBarFill"></div></div>
+        <div class="upd-prog-txt">
+          <span id="updProgStatus">正在下载安装包…</span>
+          <span id="updProgNum">0%</span>
+        </div>
+      </div>
+      <div class="upd-err" id="updErr"></div>
+    </div>
+    <div class="mf">
+      <button class="mini" id="updIgnore" style="margin-right:auto">忽略此版本</button>
+      <button class="btn" id="updBrowser">浏览器打开</button>
+      <button class="btn" id="updCancel">稍后</button>
+      <button class="btn pri" id="updAction">立即下载更新</button>
     </div>
   </div>
 </div>
@@ -2129,7 +2175,156 @@ if(cfg.clip){
   window.qd.clipWatch(true);
 }
 
-// ── 版本显示与手动检查更新 ─────────────────────────────────
+// ── 版本显示、内部下载更新弹窗与手动检查更新 ───────────────
+function fmtBytes(n){
+  var b = Number(n) || 0;
+  if(b >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
+  if(b >= 1024) return (b / 1024).toFixed(0) + ' KB';
+  return b + ' B';
+}
+
+var updInfo = null;
+var updState = 'idle'; // idle | downloading | ready | error
+var updFilePath = '';
+
+function openUpdateModal(info){
+  if(!info || !info.hasUpdate) return;
+  updInfo = info;
+  updState = 'idle';
+  updFilePath = '';
+  $('updTitle').textContent = '发现新版本 ' + info.latestTag;
+  $('updSub').textContent = '当前 v' + info.currentVersion;
+  $('updAsset').textContent = info.assetName ? ('安装包：' + info.assetName) : '更新源：GitHub Releases';
+  $('updSize').textContent = info.assetSize ? fmtBytes(info.assetSize) : '';
+  $('updNotes').textContent = info.notes ? info.notes : '（暂无更新说明）';
+  $('updProgWrap').classList.remove('on');
+  $('updBarFill').style.width = '0%';
+  $('updProgStatus').textContent = '正在下载安装包…';
+  $('updProgNum').textContent = '0%';
+  $('updErr').classList.remove('on');
+  $('updErr').textContent = '';
+  $('updIgnore').hidden = false;
+  $('updCancel').textContent = '稍后';
+  $('updAction').disabled = false;
+  $('updAction').textContent = info.downloadUrl ? '立即下载更新' : '前往下载';
+  $('updMask').classList.add('on');
+}
+
+function closeUpdateModal(){
+  if(updState === 'downloading' && window.qd && window.qd.cancelUpdateDownload){
+    window.qd.cancelUpdateDownload();
+  }
+  updState = 'idle';
+  $('updMask').classList.remove('on');
+}
+
+if(window.qd && window.qd.onUpdateAvailable){
+  window.qd.onUpdateAvailable(function(info){
+    if($('updHint') && info && info.latestTag){
+      $('updHint').textContent = '发现新版本 ' + info.latestTag;
+    }
+    openUpdateModal(info);
+  });
+}
+
+if(window.qd && window.qd.onUpdateProgress){
+  window.qd.onUpdateProgress(function(p){
+    if(updState !== 'downloading' || !p) return;
+    var pct = p.percent || 0;
+    $('updBarFill').style.width = pct + '%';
+    var detail = p.total
+      ? (fmtBytes(p.received) + ' / ' + fmtBytes(p.total))
+      : fmtBytes(p.received);
+    $('updProgStatus').textContent = '正在下载：' + detail;
+    $('updProgNum').textContent = pct + '%';
+  });
+}
+
+if($('updX')) $('updX').addEventListener('click', closeUpdateModal);
+if($('updCancel')) $('updCancel').addEventListener('click', closeUpdateModal);
+if($('updBrowser')){
+  $('updBrowser').addEventListener('click', function(){
+    if(updInfo && updInfo.releaseUrl && window.qd && window.qd.openExternal){
+      window.qd.openExternal(updInfo.releaseUrl);
+    }
+  });
+}
+if($('updIgnore')){
+  $('updIgnore').addEventListener('click', function(){
+    if(updInfo && updInfo.latestVersion && window.qd && window.qd.ignoreUpdate){
+      window.qd.ignoreUpdate(updInfo.latestVersion);
+      toast('已忽略版本 ' + updInfo.latestTag);
+    }
+    closeUpdateModal();
+  });
+}
+if($('updAction')){
+  $('updAction').addEventListener('click', function(){
+    if(!updInfo) return;
+    if(updState === 'ready' && updFilePath){
+      $('updAction').disabled = true;
+      $('updAction').textContent = '正在启动安装…';
+      window.qd.installUpdate(updFilePath).then(function(r){
+        if(!r || !r.ok){
+          $('updAction').disabled = false;
+          $('updAction').textContent = '重试安装';
+          $('updErr').textContent = (r && r.msg) || '启动安装失败';
+          $('updErr').classList.add('on');
+        }
+      });
+      return;
+    }
+    if(!updInfo.downloadUrl){
+      if(window.qd && window.qd.openExternal) window.qd.openExternal(updInfo.releaseUrl);
+      closeUpdateModal();
+      return;
+    }
+    updState = 'downloading';
+    $('updErr').classList.remove('on');
+    $('updProgWrap').classList.add('on');
+    $('updBarFill').style.width = '0%';
+    $('updProgStatus').textContent = '正在连接下载服务器…';
+    $('updProgNum').textContent = '0%';
+    $('updIgnore').hidden = true;
+    $('updCancel').textContent = '取消下载';
+    $('updAction').disabled = true;
+    $('updAction').textContent = '下载中…';
+
+    window.qd.downloadUpdate({
+      downloadUrl: updInfo.downloadUrl,
+      assetName: updInfo.assetName || ('QuickDial-Setup-' + updInfo.latestVersion + '.exe')
+    }).then(function(r){
+      if(r && r.ok){
+        updState = 'ready';
+        updFilePath = r.filePath;
+        $('updBarFill').style.width = '100%';
+        $('updProgStatus').textContent = '下载完成，点击立即安装并重启';
+        $('updProgNum').textContent = '100%';
+        $('updCancel').textContent = '稍后安装';
+        $('updAction').disabled = false;
+        $('updAction').textContent = '立即安装并重启';
+      } else {
+        updState = 'error';
+        $('updAction').disabled = false;
+        $('updAction').textContent = '重试下载';
+        $('updCancel').textContent = '关闭';
+        $('updIgnore').hidden = false;
+        if(!r || !r.canceled){
+          $('updErr').textContent = (r && r.msg) || '下载失败，请重试或点击「浏览器打开」';
+          $('updErr').classList.add('on');
+        }
+      }
+    }).catch(function(e){
+      updState = 'error';
+      $('updAction').disabled = false;
+      $('updAction').textContent = '重试下载';
+      $('updCancel').textContent = '关闭';
+      $('updErr').textContent = '下载异常：' + (e && e.message || e);
+      $('updErr').classList.add('on');
+    });
+  });
+}
+
 if(window.qd && window.qd.appVersion){
   window.qd.appVersion().then(function(v){
     if(!v) return;

@@ -1,6 +1,6 @@
 'use strict';
-// ── GitHub Releases 自动检测更新（零第三方依赖） ─────────────
-// 每次启动时后台请求最新版本信息，网络异常或超时静默跳过，不阻塞主界面。
+// ── GitHub Releases 自动检测更新 & 软件内部下载（零第三方依赖） ──
+// 每次启动时后台请求最新版本信息，支持应用内流式下载安装包并自动拉起安装。
 const { app, dialog, shell, ipcMain } = require('electron');
 const https = require('https');
 const fs = require('fs');
@@ -10,6 +10,10 @@ const REPO = 'Eruihhh/quick-dialer';
 const API_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
 const FALLBACK_URL = `https://github.com/${REPO}/releases/latest`;
 const DEFAULT_TIMEOUT_MS = 5000;
+const DOWNLOAD_IDLE_TIMEOUT_MS = 30000;
+
+let activeDownloadReq = null;
+let activeDownloadCancelled = false;
 
 function parseVersion(v) {
   const cleaned = String(v || '').trim().replace(/^[vV]/, '').split('-', 1)[0];
@@ -122,6 +126,138 @@ function httpsGetJson(url, timeoutMs, redirectsLeft) {
   });
 }
 
+function downloadFile(url, destPath, onProgress, redirectsLeft) {
+  const maxRedirects = typeof redirectsLeft === 'number' ? redirectsLeft : 6;
+  return new Promise((resolve) => {
+    if (activeDownloadCancelled) {
+      resolve({ ok: false, canceled: true, msg: '已取消下载' });
+      return;
+    }
+
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch (_) {
+      resolve({ ok: false, msg: '下载地址无效' });
+      return;
+    }
+
+    const req = https.request(
+      {
+        protocol: parsed.protocol,
+        hostname: parsed.hostname,
+        port: parsed.port || 443,
+        path: parsed.pathname + parsed.search,
+        method: 'GET',
+        timeout: DOWNLOAD_IDLE_TIMEOUT_MS,
+        agent: false,
+        headers: {
+          'User-Agent': `quick-dialer/${app.getVersion()}`
+        }
+      },
+      (res) => {
+        if (
+          res.statusCode >= 300 &&
+          res.statusCode < 400 &&
+          res.headers.location &&
+          maxRedirects > 0
+        ) {
+          res.resume();
+          const nextUrl = new URL(res.headers.location, url).toString();
+          resolve(downloadFile(nextUrl, destPath, onProgress, maxRedirects - 1));
+          return;
+        }
+        if (res.statusCode !== 200) {
+          res.resume();
+          resolve({ ok: false, msg: `下载失败（HTTP ${res.statusCode}）` });
+          return;
+        }
+
+        const total = parseInt(res.headers['content-length'] || '0', 10) || 0;
+        let received = 0;
+        let lastEmit = 0;
+        const partPath = destPath + '.part';
+        let settled = false;
+
+        const finish = (result) => {
+          if (settled) return;
+          settled = true;
+          activeDownloadReq = null;
+          if (!result.ok) {
+            try { if (fs.existsSync(partPath)) fs.unlinkSync(partPath); } catch (_) {}
+          }
+          resolve(result);
+        };
+
+        let out;
+        try {
+          out = fs.createWriteStream(partPath);
+        } catch (e) {
+          res.resume();
+          finish({ ok: false, msg: '无法创建临时文件：' + e.message });
+          return;
+        }
+
+        res.on('data', (chunk) => {
+          received += chunk.length;
+          const now = Date.now();
+          if (typeof onProgress === 'function' && (now - lastEmit >= 120 || (total && received >= total))) {
+            lastEmit = now;
+            onProgress({ received, total, percent: total ? Math.min(100, Math.round((received / total) * 100)) : 0 });
+          }
+        });
+
+        res.on('error', (e) => {
+          out.destroy();
+          finish({
+            ok: false,
+            canceled: activeDownloadCancelled,
+            msg: activeDownloadCancelled ? '已取消下载' : ('下载中断：' + e.message)
+          });
+        });
+
+        out.on('error', (e) => {
+          res.destroy();
+          finish({ ok: false, msg: '写入文件失败：' + e.message });
+        });
+
+        out.on('finish', () => {
+          if (activeDownloadCancelled) {
+            finish({ ok: false, canceled: true, msg: '已取消下载' });
+            return;
+          }
+          try {
+            if (fs.existsSync(destPath)) fs.unlinkSync(destPath);
+            fs.renameSync(partPath, destPath);
+            finish({ ok: true, filePath: destPath, size: received });
+          } catch (e) {
+            finish({ ok: false, msg: '保存安装包失败：' + e.message });
+          }
+        });
+
+        res.pipe(out);
+      }
+    );
+
+    activeDownloadReq = req;
+
+    req.on('timeout', () => {
+      req.destroy(new Error('下载超时'));
+    });
+
+    req.on('error', (e) => {
+      activeDownloadReq = null;
+      resolve({
+        ok: false,
+        canceled: activeDownloadCancelled,
+        msg: activeDownloadCancelled ? '已取消下载' : ('网络连接失败：' + (e.message || e))
+      });
+    });
+
+    req.end();
+  });
+}
+
 function pickAsset(assets, matcher) {
   if (!Array.isArray(assets) || !assets.length) return null;
   if (typeof matcher === 'function') {
@@ -159,78 +295,33 @@ async function checkUpdate(opts) {
     latestTag,
     latestVersion,
     releaseUrl: data.html_url || FALLBACK_URL,
-    downloadUrl: (preferred && preferred.downloadUrl) || data.html_url || FALLBACK_URL,
+    downloadUrl: (preferred && preferred.downloadUrl) || '',
     assetName: (preferred && preferred.name) || '',
+    assetSize: (preferred && preferred.size) || 0,
     notes: String(data.body || '').trim(),
     assets
   };
 }
 
-function formatNotes(notes) {
-  const text = String(notes || '').replace(/\r\n/g, '\n').trim();
-  if (!text) return '（无更新说明）';
-  return text.length > 500 ? text.slice(0, 500) + '…' : text;
+function sendToWin(win, channel, payload) {
+  if (win && !win.isDestroyed()) {
+    try { win.webContents.send(channel, payload); } catch (_) {}
+  }
 }
 
-async function promptIfUpdate(win, opts) {
+async function notifyIfUpdate(win, opts) {
   const options = opts || {};
   const manual = !!options.manual;
   const info = await checkUpdate(options);
 
-  if (!info.ok) {
-    if (manual && (!win || !win.isDestroyed())) {
-      await dialog.showMessageBox(win || undefined, {
-        type: 'warning',
-        title: '检查更新',
-        message: '暂时无法连接到 GitHub 检查更新',
-        detail: '请检查网络后重试，或手动访问：\n' + FALLBACK_URL,
-        buttons: ['打开下载页', '知道了'],
-        defaultId: 1
-      }).then((res) => {
-        if (res.response === 0) shell.openExternal(FALLBACK_URL);
-      });
-    }
+  if (!info.ok || !info.hasUpdate) {
     return info;
   }
-
-  if (!info.hasUpdate) {
-    if (manual && (!win || !win.isDestroyed())) {
-      await dialog.showMessageBox(win || undefined, {
-        type: 'info',
-        title: '检查更新',
-        message: `当前已是最新版本（v${info.currentVersion}）`,
-        buttons: ['确定']
-      });
-    }
-    return info;
-  }
-
   if (!manual && getIgnoredVersion() === info.latestVersion) {
     return Object.assign({}, info, { ignored: true });
   }
 
-  if (win && win.isDestroyed()) return info;
-
-  const targetUrl = info.releaseUrl || info.downloadUrl || FALLBACK_URL;
-  const res = await dialog.showMessageBox(win || undefined, {
-    type: 'info',
-    title: '发现新版本',
-    message: `发现新版本 ${info.latestTag}（当前 v${info.currentVersion}）`,
-    detail:
-      '更新内容：\n' +
-      formatNotes(info.notes) +
-      (info.assetName ? `\n\n对应安装包：${info.assetName}` : ''),
-    buttons: ['前往下载', '忽略此版本', '稍后'],
-    defaultId: 0,
-    cancelId: 2
-  });
-
-  if (res.response === 0) {
-    shell.openExternal(targetUrl);
-  } else if (res.response === 1) {
-    setIgnoredVersion(info.latestVersion);
-  }
-
+  sendToWin(win, 'update-available', Object.assign({}, info, { manual }));
   return info;
 }
 
@@ -240,7 +331,7 @@ function scheduleStartupCheck(getWin, opts) {
   setTimeout(() => {
     const win = typeof getWin === 'function' ? getWin() : null;
     if (!win || win.isDestroyed()) return;
-    promptIfUpdate(win, Object.assign({}, options, { manual: false })).catch(() => {});
+    notifyIfUpdate(win, Object.assign({}, options, { manual: false })).catch(() => {});
   }, delay);
 }
 
@@ -248,9 +339,57 @@ function registerIpc(getWin, opts) {
   ipcMain.handle('check-update', async (_e, params) => {
     const manual = !!(params && params.manual);
     const win = typeof getWin === 'function' ? getWin() : null;
-    return promptIfUpdate(win, Object.assign({}, opts, { manual }));
+    return notifyIfUpdate(win, Object.assign({}, opts, { manual }));
   });
+
+  ipcMain.handle('ignore-update', async (_e, version) => {
+    setIgnoredVersion(version);
+    return { ok: true };
+  });
+
+  ipcMain.handle('download-update', async (_e, payload) => {
+    const p = payload || {};
+    const url = String(p.downloadUrl || '');
+    const assetName = String(p.assetName || 'QuickDial-Update.exe').replace(/[\\/:*?"<>|]/g, '_');
+    if (!/^https:\/\//i.test(url)) {
+      return { ok: false, msg: '无效的下载链接' };
+    }
+    const win = typeof getWin === 'function' ? getWin() : null;
+    const destDir = path.join(app.getPath('temp'), 'quickdial-update');
+    try { fs.mkdirSync(destDir, { recursive: true }); } catch (_) {}
+    const destPath = path.join(destDir, assetName);
+
+    activeDownloadCancelled = false;
+    return downloadFile(url, destPath, (progress) => {
+      sendToWin(win, 'update-progress', progress);
+    });
+  });
+
+  ipcMain.handle('cancel-update-download', async () => {
+    activeDownloadCancelled = true;
+    if (activeDownloadReq) {
+      try { activeDownloadReq.destroy(); } catch (_) {}
+      activeDownloadReq = null;
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('install-update', async (_e, filePath) => {
+    if (!filePath || !fs.existsSync(filePath)) {
+      return { ok: false, msg: '安装包不存在，请重新下载' };
+    }
+    const err = await shell.openPath(filePath);
+    if (err) {
+      return { ok: false, msg: '启动安装程序失败：' + err };
+    }
+    setTimeout(() => {
+      try { app.quit(); } catch (_) {}
+    }, 600);
+    return { ok: true };
+  });
+
   ipcMain.handle('app-version', async () => app.getVersion());
+
   ipcMain.handle('open-external', async (_e, url) => {
     if (typeof url === 'string' && /^https?:\/\//i.test(url)) {
       await shell.openExternal(url);
@@ -266,7 +405,8 @@ module.exports = {
   parseVersion,
   compareVersions,
   checkUpdate,
-  promptIfUpdate,
+  downloadFile,
+  notifyIfUpdate,
   scheduleStartupCheck,
   registerIpc
 };

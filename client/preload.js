@@ -22,8 +22,14 @@ contextBridge.exposeInMainWorld('qd', {
   // 剪贴板拨号：主进程轮询剪贴板，识别出手机号后推送过来
   clipWatch: (on) => ipcRenderer.invoke('clip-watch', !!on),
   onClipNumber: (cb) => ipcRenderer.on('clip-number', (_e, num) => cb(num)),
-  // GitHub Releases 检测更新
+  // GitHub Releases 检测更新与软件内部下载安装
   checkUpdate: (manual) => ipcRenderer.invoke('check-update', { manual: !!manual }),
+  ignoreUpdate: (version) => ipcRenderer.invoke('ignore-update', version),
+  downloadUpdate: (payload) => ipcRenderer.invoke('download-update', payload),
+  cancelUpdateDownload: () => ipcRenderer.invoke('cancel-update-download'),
+  installUpdate: (filePath) => ipcRenderer.invoke('install-update', filePath),
+  onUpdateAvailable: (cb) => ipcRenderer.on('update-available', (_e, info) => cb(info)),
+  onUpdateProgress: (cb) => ipcRenderer.on('update-progress', (_e, p) => cb(p)),
   appVersion: () => ipcRenderer.invoke('app-version'),
   openExternal: (url) => ipcRenderer.invoke('open-external', url)
 });
