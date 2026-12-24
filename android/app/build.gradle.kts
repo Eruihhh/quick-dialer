@@ -3,6 +3,16 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val ksPath = System.getenv("ANDROID_KEYSTORE_PATH")
+val ksPass = System.getenv("ANDROID_KEYSTORE_PASS")
+val ksAlias = System.getenv("ANDROID_KEY_ALIAS")
+val keyPass = System.getenv("ANDROID_KEY_PASS")
+val hasFixedSigning = !ksPath.isNullOrBlank() &&
+    !ksPass.isNullOrBlank() &&
+    !ksAlias.isNullOrBlank() &&
+    !keyPass.isNullOrBlank() &&
+    file(ksPath).exists()
+
 android {
     namespace = "com.quickdial"
     compileSdk = 34
@@ -11,13 +21,32 @@ android {
         applicationId = "com.quickdial"
         minSdk = 26
         targetSdk = 34
-        versionCode = 6
-        versionName = "2.0.1"
+        versionCode = 7
+        versionName = "2.0.2"
+    }
+
+    signingConfigs {
+        if (hasFixedSigning) {
+            create("fixed") {
+                storeFile = file(ksPath!!)
+                storePassword = ksPass
+                keyAlias = ksAlias
+                keyPassword = keyPass
+            }
+        }
     }
 
     buildTypes {
+        getByName("debug") {
+            if (hasFixedSigning) {
+                signingConfig = signingConfigs.getByName("fixed")
+            }
+        }
         release {
             isMinifyEnabled = false
+            if (hasFixedSigning) {
+                signingConfig = signingConfigs.getByName("fixed")
+            }
         }
     }
 
