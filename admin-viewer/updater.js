@@ -1,5 +1,5 @@
 'use strict';
-// ── GitHub Releases 自动检测更新（镜像加速 + 独立版本比对 + 自动替换重启） ──
+// ── GitHub Releases 手动检测更新（镜像加速 + 独立版本 + 右下角进度条 + 取消清理） ──
 const { app, dialog, shell } = require('electron');
 const { spawn } = require('child_process');
 const https = require('https');
@@ -16,6 +16,12 @@ const API_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
 const FALLBACK_URL = `https://github.com/${REPO}/releases/latest`;
 const CHECK_TIMEOUT_MS = 6000;
 const DOWNLOAD_IDLE_TIMEOUT_MS = 20000;
+
+let activeReq = null;
+let activeCancelled = false;
+let activeTmpPath = '';
+let readyFilePath = '';
+let activeDownloading = false;
 
 function parseVersion(v) {
   const cleaned = String(v || '').trim().replace(/^[vV]/, '').split('-', 1)[0];
@@ -39,31 +45,40 @@ function compareVersions(a, b) {
   return 0;
 }
 
-function stateFile() {
-  return path.join(app.getPath('userData'), 'update-state.json');
+function fmtBytes(n) {
+  const b = Number(n) || 0;
+  if (b >= 1048576) return (b / 1048576).toFixed(1) + ' MB';
+  if (b >= 1024) return (b / 1024).toFixed(0) + ' KB';
+  return b + ' B';
 }
 
-function getIgnoredVersion() {
-  try {
-    const f = stateFile();
-    if (!fs.existsSync(f)) return '';
-    const data = JSON.parse(fs.readFileSync(f, 'utf8'));
-    return String((data && data.ignoredVersion) || '');
-  } catch (_) {
-    return '';
-  }
+function cleanupFile(filePath) {
+  if (!filePath) return;
+  setTimeout(() => {
+    try { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); } catch (_) {}
+  }, 150);
 }
 
-function setIgnoredVersion(version) {
-  try {
-    const dir = app.getPath('userData');
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(
-      stateFile(),
-      JSON.stringify({ ignoredVersion: String(version || '') }, null, 2),
-      'utf8'
-    );
-  } catch (_) {}
+function updateFloatUi(win, state) {
+  if (!win || win.isDestroyed()) return;
+  const payload = JSON.stringify(state);
+  const js = `
+    (function(s){
+      var el = document.getElementById('qd-upd-float');
+      if (!el) return;
+      if (!s || !s.show) { el.className = 'qd-upd-float'; return; }
+      el.className = 'qd-upd-float on' + (s.mode === 'ready' ? ' ready' : (s.mode === 'error' ? ' err' : ''));
+      document.getElementById('qd-uf-title').textContent = s.title || '';
+      document.getElementById('qd-uf-pct').textContent = s.pctText || '0%';
+      document.getElementById('qd-uf-fill').style.width = (s.pct || 0) + '%';
+      document.getElementById('qd-uf-detail').textContent = s.detail || '';
+      var installBtn = document.getElementById('qd-uf-install');
+      var cancelBtn = document.getElementById('qd-uf-cancel');
+      installBtn.style.display = (s.mode === 'ready') ? 'inline-flex' : 'none';
+      cancelBtn.textContent = (s.mode === 'downloading') ? '取消更新' : '关闭';
+    })(${payload});
+  `;
+  win.webContents.executeJavaScript(js).catch(() => {});
 }
 
 function buildCandidates(rawUrl) {
@@ -76,12 +91,7 @@ function buildCandidates(rawUrl) {
 function httpsGetJson(url, timeoutMs, redirectsLeft) {
   return new Promise((resolve) => {
     let parsed;
-    try {
-      parsed = new URL(url);
-    } catch (_) {
-      resolve(null);
-      return;
-    }
+    try { parsed = new URL(url); } catch (_) { resolve(null); return; }
 
     const req = https.request(
       {
@@ -98,39 +108,22 @@ function httpsGetJson(url, timeoutMs, redirectsLeft) {
         }
       },
       (res) => {
-        if (
-          res.statusCode >= 300 &&
-          res.statusCode < 400 &&
-          res.headers.location &&
-          redirectsLeft > 0
-        ) {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirectsLeft > 0) {
           res.resume();
           const next = new URL(res.headers.location, url).toString();
           resolve(httpsGetJson(next, timeoutMs, redirectsLeft - 1));
           return;
         }
-        if (res.statusCode !== 200) {
-          res.resume();
-          resolve(null);
-          return;
-        }
+        if (res.statusCode !== 200) { res.resume(); resolve(null); return; }
         let buf = '';
         res.setEncoding('utf8');
         res.on('data', (chunk) => { buf += chunk; });
         res.on('end', () => {
-          try {
-            resolve(JSON.parse(buf));
-          } catch (_) {
-            resolve(null);
-          }
+          try { resolve(JSON.parse(buf)); } catch (_) { resolve(null); }
         });
       }
     );
-
-    req.on('timeout', () => {
-      req.destroy();
-      resolve(null);
-    });
+    req.on('timeout', () => { req.destroy(); resolve(null); });
     req.on('error', () => resolve(null));
     req.end();
   });
@@ -147,13 +140,9 @@ async function fetchJsonWithMirrors(urls) {
 function downloadSingle(url, destPath, onProgress, redirectsLeft) {
   const maxRedirects = typeof redirectsLeft === 'number' ? redirectsLeft : 6;
   return new Promise((resolve) => {
+    if (activeCancelled) { resolve({ ok: false, canceled: true, msg: '已取消更新' }); return; }
     let parsed;
-    try {
-      parsed = new URL(url);
-    } catch (_) {
-      resolve({ ok: false, msg: '下载地址无效' });
-      return;
-    }
+    try { parsed = new URL(url); } catch (_) { resolve({ ok: false, msg: '下载地址无效' }); return; }
 
     const req = https.request(
       {
@@ -167,50 +156,60 @@ function downloadSingle(url, destPath, onProgress, redirectsLeft) {
         headers: { 'User-Agent': `quick-dialer-viewer/${app.getVersion()}` }
       },
       (res) => {
-        if (
-          res.statusCode >= 300 &&
-          res.statusCode < 400 &&
-          res.headers.location &&
-          maxRedirects > 0
-        ) {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && maxRedirects > 0) {
           res.resume();
           const nextUrl = new URL(res.headers.location, url).toString();
           resolve(downloadSingle(nextUrl, destPath, onProgress, maxRedirects - 1));
           return;
         }
-        if (res.statusCode !== 200) {
-          res.resume();
-          resolve({ ok: false, msg: `HTTP ${res.statusCode}` });
-          return;
-        }
+        if (res.statusCode !== 200) { res.resume(); resolve({ ok: false, msg: `HTTP ${res.statusCode}` }); return; }
+
         const total = parseInt(res.headers['content-length'] || '0', 10) || 0;
         let received = 0;
         let lastEmit = 0;
-        const out = fs.createWriteStream(destPath);
+        let settled = false;
+        const finish = (result) => {
+          if (settled) return;
+          settled = true;
+          activeReq = null;
+          if (!result.ok) cleanupFile(destPath);
+          resolve(result);
+        };
+
+        let out;
+        try { out = fs.createWriteStream(destPath); }
+        catch (e) { res.resume(); finish({ ok: false, msg: e.message }); return; }
+
         res.on('data', (chunk) => {
           received += chunk.length;
           const now = Date.now();
-          if (typeof onProgress === 'function' && (now - lastEmit >= 300 || (total && received >= total))) {
+          if (typeof onProgress === 'function' && (now - lastEmit >= 180 || (total && received >= total))) {
             lastEmit = now;
             onProgress({ received, total, percent: total ? Math.min(100, Math.round((received / total) * 100)) : 0 });
           }
         });
-        res.pipe(out);
         res.on('error', (e) => {
           out.destroy();
-          try { fs.unlinkSync(destPath); } catch (_) {}
-          resolve({ ok: false, msg: e.message });
+          finish({ ok: false, canceled: activeCancelled, msg: activeCancelled ? '已取消更新' : e.message });
         });
         out.on('error', (e) => {
           res.destroy();
-          try { fs.unlinkSync(destPath); } catch (_) {}
-          resolve({ ok: false, msg: e.message });
+          finish({ ok: false, msg: e.message });
         });
-        out.on('finish', () => resolve({ ok: true, filePath: destPath }));
+        out.on('finish', () => {
+          if (activeCancelled) finish({ ok: false, canceled: true, msg: '已取消更新' });
+          else finish({ ok: true, filePath: destPath });
+        });
+        res.pipe(out);
       }
     );
+
+    activeReq = req;
     req.on('timeout', () => req.destroy(new Error('下载超时')));
-    req.on('error', (e) => resolve({ ok: false, msg: e.message }));
+    req.on('error', (e) => {
+      activeReq = null;
+      resolve({ ok: false, canceled: activeCancelled, msg: activeCancelled ? '已取消更新' : e.message });
+    });
     req.end();
   });
 }
@@ -219,8 +218,9 @@ async function downloadWithMirrors(rawUrl, destPath, onProgress) {
   const candidates = buildCandidates(rawUrl);
   let lastRes = { ok: false, msg: '没有可用下载源' };
   for (const url of candidates) {
+    if (activeCancelled) return { ok: false, canceled: true, msg: '已取消更新' };
     const res = await downloadSingle(url, destPath, onProgress);
-    if (res.ok) return res;
+    if (res.ok || res.canceled) return res;
     lastRes = res;
   }
   return lastRes;
@@ -249,14 +249,50 @@ function replaceSelfAndRestart(newFilePath) {
   }, 400);
 }
 
+function cancelDownload(win) {
+  activeCancelled = true;
+  activeDownloading = false;
+  if (activeReq) {
+    try { activeReq.destroy(); } catch (_) {}
+    activeReq = null;
+  }
+  const toDelete = activeTmpPath || readyFilePath;
+  activeTmpPath = '';
+  readyFilePath = '';
+  cleanupFile(toDelete);
+  if (win && !win.isDestroyed()) {
+    win.setTitle(`快捷拨号 · 通话后台 v${app.getVersion()}`);
+    updateFloatUi(win, { show: false });
+  }
+}
+
+function installDownloaded(win) {
+  if (!readyFilePath || !fs.existsSync(readyFilePath)) {
+    if (win && !win.isDestroyed()) {
+      dialog.showMessageBox(win, {
+        type: 'warning',
+        title: '更新失败',
+        message: '未找到已下载的更新文件，请重新检查更新。',
+        buttons: ['确定']
+      });
+    }
+    return;
+  }
+  const file = readyFilePath;
+  readyFilePath = '';
+  if (process.platform === 'win32') {
+    replaceSelfAndRestart(file);
+  } else {
+    shell.openPath(file);
+  }
+}
+
 async function checkUpdate() {
   const currentVersion = String(app.getVersion() || '0.0.0');
   const data = await fetchJsonWithMirrors([API_URL]);
   if (!data || !data.tag_name) return null;
 
   const assets = Array.isArray(data.assets) ? data.assets : [];
-
-  // 优先读取 manifest.json 按查看器独立版本比对，避免单改 APK 时误报有更新
   let latestVersion = '';
   let preferred = null;
   const manifestAsset = assets.find((a) => a.name === 'manifest.json');
@@ -271,7 +307,6 @@ async function checkUpdate() {
     }
   }
 
-  // 回退逻辑：只认带版本号的 viewer 文件名，绝不盲目用整个 Release tag 误报
   if (!latestVersion) {
     const viewerAsset = assets.find((a) => /QuickDial-AdminViewer-v?([0-9]+(?:\.[0-9]+)*)\.exe/i.test(a.name || ''));
     if (viewerAsset) {
@@ -302,11 +337,22 @@ function formatNotes(notes) {
   return text.length > 500 ? text.slice(0, 500) + '…' : text;
 }
 
-async function promptUpdate(win, manual) {
+async function promptUpdate(win) {
+  if (activeDownloading) {
+    updateFloatUi(win, {
+      show: true,
+      mode: 'downloading',
+      title: '正在后台下载更新…',
+      detail: '可点击取消并自动清除临时文件',
+      pct: 0,
+      pctText: '下载中'
+    });
+    return;
+  }
   try {
     const info = await checkUpdate();
     if (!info) {
-      if (manual && win && !win.isDestroyed()) {
+      if (win && !win.isDestroyed()) {
         await dialog.showMessageBox(win, {
           type: 'info',
           title: '检查更新',
@@ -316,7 +362,6 @@ async function promptUpdate(win, manual) {
       }
       return;
     }
-    if (!manual && getIgnoredVersion() === info.latestVersion) return;
     if (win && win.isDestroyed()) return;
 
     const res = await dialog.showMessageBox(win || undefined, {
@@ -326,44 +371,77 @@ async function promptUpdate(win, manual) {
       detail:
         '更新内容：\n' +
         formatNotes(info.notes) +
-        (info.assetName ? `\n\n对应安装包：${info.assetName}\n下载将自动优先走国内镜像加速。` : ''),
-      buttons: ['立即下载更新', '浏览器打开', '忽略此版本', '稍后'],
+        (info.assetName ? `\n\n对应安装包：${info.assetName}\n将在右下角后台下载，不影响当前使用。` : ''),
+      buttons: ['立即下载更新', '浏览器打开', '稍后'],
       defaultId: 0,
-      cancelId: 3
+      cancelId: 2
     });
 
     if (res.response === 0 && info.downloadUrl) {
       const targetExe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
       const tmpPath = path.join(path.dirname(targetExe), path.basename(targetExe) + '.new');
-      if (win && !win.isDestroyed()) win.setTitle(`快捷拨号 · 通话后台 v${app.getVersion()}（后台下载更新 0%）`);
+      activeCancelled = false;
+      activeDownloading = true;
+      activeTmpPath = tmpPath;
+      readyFilePath = '';
+
+      updateFloatUi(win, {
+        show: true,
+        mode: 'downloading',
+        title: `正在下载 ${info.latestTag}`,
+        detail: '正在连接下载源…',
+        pct: 0,
+        pctText: '0%'
+      });
+
       const dl = await downloadWithMirrors(info.downloadUrl, tmpPath, (p) => {
+        if (activeCancelled) return;
+        const detail = p.total ? `${fmtBytes(p.received)} / ${fmtBytes(p.total)}` : fmtBytes(p.received);
+        updateFloatUi(win, {
+          show: true,
+          mode: 'downloading',
+          title: `正在下载 ${info.latestTag}`,
+          detail,
+          pct: p.percent,
+          pctText: p.percent + '%'
+        });
         if (win && !win.isDestroyed()) {
-          win.setTitle(`快捷拨号 · 通话后台 v${app.getVersion()}（后台下载更新 ${p.percent}%）`);
+          win.setTitle(`快捷拨号 · 通话后台 v${app.getVersion()}（下载更新 ${p.percent}%）`);
         }
       });
-      if (dl.ok && process.platform === 'win32') {
-        replaceSelfAndRestart(dl.filePath);
+
+      activeDownloading = false;
+      activeTmpPath = '';
+
+      if (dl.ok) {
+        readyFilePath = dl.filePath;
+        if (win && !win.isDestroyed()) win.setTitle(`快捷拨号 · 通话后台 v${app.getVersion()}`);
+        updateFloatUi(win, {
+          show: true,
+          mode: 'ready',
+          title: `${info.latestTag} 已就绪`,
+          detail: '点击「重启更新」自动覆盖重启',
+          pct: 100,
+          pctText: '100%'
+        });
+      } else if (dl.canceled) {
+        updateFloatUi(win, { show: false });
       } else {
-        if (win && !win.isDestroyed()) {
-          win.setTitle(`快捷拨号 · 通话后台 v${app.getVersion()}`);
-          const errRes = await dialog.showMessageBox(win, {
-            type: 'warning',
-            title: '下载失败',
-            message: '后台下载更新失败',
-            detail: (dl.msg || '请检查网络') + '\n是否改用浏览器打开下载页？',
-            buttons: ['浏览器打开', '关闭'],
-            defaultId: 0
-          });
-          if (errRes.response === 0) shell.openExternal(info.releaseUrl);
-        }
+        if (win && !win.isDestroyed()) win.setTitle(`快捷拨号 · 通话后台 v${app.getVersion()}`);
+        updateFloatUi(win, {
+          show: true,
+          mode: 'error',
+          title: '下载失败',
+          detail: dl.msg || '请检查网络后重试',
+          pct: 0,
+          pctText: '失败'
+        });
       }
     } else if (res.response === 1) {
       shell.openExternal(info.releaseUrl);
-    } else if (res.response === 2) {
-      setIgnoredVersion(info.latestVersion);
     }
   } catch (_) {
-    if (manual && win && !win.isDestroyed()) {
+    if (win && !win.isDestroyed()) {
       dialog.showMessageBox(win, {
         type: 'warning',
         title: '检查更新',
@@ -374,12 +452,4 @@ async function promptUpdate(win, manual) {
   }
 }
 
-function scheduleStartupCheck(getWin, delayMs) {
-  setTimeout(() => {
-    const win = typeof getWin === 'function' ? getWin() : null;
-    if (!win || win.isDestroyed()) return;
-    promptUpdate(win, false);
-  }, typeof delayMs === 'number' ? delayMs : 1500);
-}
-
-module.exports = { checkUpdate, downloadWithMirrors, promptUpdate, scheduleStartupCheck, compareVersions };
+module.exports = { checkUpdate, downloadWithMirrors, promptUpdate, cancelDownload, installDownloaded, compareVersions };

@@ -251,6 +251,35 @@ function createWindow() {
     .rec-tools{padding:12px 18px !important;gap:10px !important;background:#FCFDFE !important}
     .rec-tools input,.rec-tools select,.btn{height:34px !important;border-radius:9px !important}
     .pager{padding:12px 18px !important;background:#FAFCFF !important}
+
+    /* ── 右下角迷你下载进度条卡片（仅下载时出现，平时隐藏） ── */
+    .qd-upd-float{
+      position:fixed;right:18px;bottom:18px;width:276px;z-index:99999;
+      background:#fff;border:1px solid #CBD5E1;border-radius:14px;
+      padding:12px 14px;box-shadow:0 12px 30px rgba(15,23,42,.18);
+      display:none;flex-direction:column;gap:8px;
+      font-family:"Segoe UI","Microsoft YaHei",sans-serif;
+    }
+    .qd-upd-float.on{display:flex}
+    .qd-upd-float.ready{border-color:#6EE7B7;background:linear-gradient(180deg,#ECFDF5 0%,#FFFFFF 65%)}
+    .qd-upd-float.err{border-color:#FECACA;background:linear-gradient(180deg,#FEF2F2 0%,#FFFFFF 65%)}
+    .qd-uf-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+    .qd-uf-title{font-size:12.5px;font-weight:600;color:#0F172A;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .qd-uf-pct{font-size:11.5px;font-weight:600;color:#2563EB;font-variant-numeric:tabular-nums}
+    .qd-upd-float.ready .qd-uf-pct{color:#059669}
+    .qd-upd-float.err .qd-uf-pct{color:#DC2626}
+    .qd-uf-bar{height:6px;background:#E2E8F0;border-radius:999px;overflow:hidden}
+    .qd-uf-fill{height:100%;width:0%;background:linear-gradient(90deg,#2563EB,#4F46E5);border-radius:999px;transition:width .15s linear}
+    .qd-upd-float.ready .qd-uf-fill{background:linear-gradient(90deg,#059669,#10B981)}
+    .qd-uf-detail{font-size:11px;color:#64748B;font-variant-numeric:tabular-nums}
+    .qd-uf-btns{display:flex;justify-content:flex-end;gap:6px}
+    .qd-uf-btn{
+      height:26px;padding:0 10px;border-radius:7px;border:1px solid #CBD5E1;
+      background:#fff;color:#334155;font-size:11.5px;font-weight:500;cursor:pointer;display:inline-flex;align-items:center;
+    }
+    .qd-uf-btn:hover{background:#F1F5F9}
+    .qd-uf-btn.pri{background:#059669;border-color:#059669;color:#fff;display:none}
+    .qd-uf-btn.pri:hover{background:#047857}
   `;
 
   function injectViewerBarAndTheme() {
@@ -284,6 +313,22 @@ function createWindow() {
             topbar.appendChild(btn);
           }
         }
+        if (!document.getElementById('qd-upd-float')) {
+          var card = document.createElement('div');
+          card.id = 'qd-upd-float';
+          card.className = 'qd-upd-float';
+          card.innerHTML =
+            '<div class="qd-uf-head"><span class="qd-uf-title" id="qd-uf-title"></span><span class="qd-uf-pct" id="qd-uf-pct">0%</span></div>' +
+            '<div class="qd-uf-bar"><div class="qd-uf-fill" id="qd-uf-fill"></div></div>' +
+            '<div class="qd-uf-detail" id="qd-uf-detail"></div>' +
+            '<div class="qd-uf-btns">' +
+              '<button type="button" class="qd-uf-btn" id="qd-uf-cancel">取消更新</button>' +
+              '<button type="button" class="qd-uf-btn pri" id="qd-uf-install">重启更新</button>' +
+            '</div>';
+          document.body.appendChild(card);
+          document.getElementById('qd-uf-cancel').onclick = function(){ location.href = 'qd-action://cancel-update'; };
+          document.getElementById('qd-uf-install').onclick = function(){ location.href = 'qd-action://install-update'; };
+        }
       })();
     `;
     win.webContents.executeJavaScript(js).catch(() => {});
@@ -292,7 +337,13 @@ function createWindow() {
   win.webContents.on('will-navigate', (e, url) => {
     if (url === 'qd-action://check-update') {
       e.preventDefault();
-      updater.promptUpdate(win, true);
+      updater.promptUpdate(win);
+    } else if (url === 'qd-action://cancel-update') {
+      e.preventDefault();
+      updater.cancelDownload(win);
+    } else if (url === 'qd-action://install-update') {
+      e.preventDefault();
+      updater.installDownloaded(win);
     }
   });
 
@@ -346,7 +397,6 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(() => {
     createWindow();
-    updater.scheduleStartupCheck(() => win, 1500);
   });
 
   app.on('window-all-closed', () => {

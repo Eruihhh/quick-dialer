@@ -381,7 +381,6 @@ app.whenReady().then(() => {
   };
   updater.registerIpc(() => mainWin, updateOpts);
   createWindow();
-  updater.scheduleStartupCheck(() => mainWin, updateOpts);
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });

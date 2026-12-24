@@ -435,7 +435,7 @@
       <div class="brand-txt">
         <div class="brand-row">
           <h1>快捷拨号</h1>
-          <span class="ver-badge" id="appVer">v2.0.0</span>
+          <span class="ver-badge" id="appVer">v3.1.0</span>
           <button class="upd-btn" id="btnCheckUpdate" title="从 GitHub 检查最新版本">检查更新</button>
         </div>
         <span class="brand-sub">局域网协同外呼工作台</span>
@@ -514,7 +514,7 @@
           </div>
           <div class="verbar">
             <span id="updHint">更新源：GitHub Releases</span>
-            <span id="appVerFoot">v2.0.0</span>
+            <span id="appVerFoot">v3.1.0</span>
           </div>
         </div>
       </div>
@@ -2287,10 +2287,12 @@ function showFloatCard(mode){
 }
 
 function cancelOrHideFloat(){
-  if(updState === 'downloading' && window.qd && window.qd.cancelUpdateDownload){
+  if((updState === 'downloading' || updState === 'ready') && window.qd && window.qd.cancelUpdateDownload){
+    var wasDownloading = (updState === 'downloading');
     window.qd.cancelUpdateDownload();
     updState = 'idle';
-    toast('已取消更新下载');
+    updFilePath = '';
+    toast(wasDownloading ? '已取消下载并清除临时文件' : '已清除已下载的更新文件');
   }
   $('updFloat').classList.remove('on');
 }

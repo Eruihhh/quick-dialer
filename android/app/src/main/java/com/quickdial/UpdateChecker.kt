@@ -35,6 +35,60 @@ object UpdateChecker {
     private const val KEY_IGNORED = "ignored_version"
     private val APK_VER_PATTERN = Pattern.compile("quickdial[-_]?v?([0-9]+(?:\\.[0-9]+)*)\\.apk", Pattern.CASE_INSENSITIVE)
 
+    interface ProgressListener {
+        fun onProgress(title: String, detail: String, percent: Int, mode: String)
+        fun onHidden()
+    }
+
+    @Volatile
+    private var activeDownloadId: Long = -1L
+    @Volatile
+    private var activeFileName: String = ""
+    @Volatile
+    private var activeReceiver: BroadcastReceiver? = null
+    @Volatile
+    private var progressListener: ProgressListener? = null
+    private val pollHandler = Handler(Looper.getMainLooper())
+    private var pollRunnable: Runnable? = null
+
+    fun setProgressListener(listener: ProgressListener?) {
+        progressListener = listener
+    }
+
+    fun cancelActiveDownload(ctx: Context) {
+        val appCtx = ctx.applicationContext
+        pollRunnable?.let { pollHandler.removeCallbacks(it) }
+        pollRunnable = null
+        activeReceiver?.let {
+            try { appCtx.unregisterReceiver(it) } catch (_: Exception) {}
+        }
+        activeReceiver = null
+        val id = activeDownloadId
+        activeDownloadId = -1L
+        val dm = appCtx.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager
+        if (id != -1L && dm != null) {
+            try { dm.remove(id) } catch (_: Exception) {}
+        }
+        if (activeFileName.isNotBlank()) {
+            try {
+                val f = java.io.File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                    activeFileName
+                )
+                if (f.exists()) f.delete()
+            } catch (_: Exception) {}
+            activeFileName = ""
+        }
+        progressListener?.onHidden()
+        Toast.makeText(appCtx, "已取消下载并清除更新文件", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun fmtBytes(n: Long): String = when {
+        n >= 1048576L -> String.format("%.1f MB", n / 1048576.0)
+        n >= 1024L -> "${n / 1024L} KB"
+        else -> "$n B"
+    }
+
     data class UpdateInfo(
         val currentVersion: String,
         val latestVersion: String,
@@ -171,18 +225,58 @@ object UpdateChecker {
                         .setMimeType("application/vnd.android.package-archive")
 
                     val downloadId = dm.enqueue(req)
-                    Toast.makeText(appCtx, "已开始下载到「下载 / Download」目录，完成后自动打开安装", Toast.LENGTH_LONG).show()
+                    activeDownloadId = downloadId
+                    activeFileName = fileName
+                    progressListener?.onProgress("正在下载 v${info.latestVersion}", "正在连接下载源…", 0, "downloading")
+                    Toast.makeText(appCtx, "已开始在右下角后台下载，可随时取消", Toast.LENGTH_SHORT).show()
+
+                    val runnable = object : Runnable {
+                        override fun run() {
+                            if (activeDownloadId != downloadId) return
+                            val q = DownloadManager.Query().setFilterById(downloadId)
+                            var cur: android.database.Cursor? = null
+                            try {
+                                cur = dm.query(q)
+                                if (cur != null && cur.moveToFirst()) {
+                                    val status = cur.getInt(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+                                    val got = cur.getLong(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR))
+                                    val total = cur.getLong(cur.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES))
+                                    val pct = if (total > 0L) ((got * 100L) / total).toInt().coerceIn(0, 100) else 0
+                                    val detail = if (total > 0L) "${fmtBytes(got)} / ${fmtBytes(total)}" else fmtBytes(got)
+                                    if (status == DownloadManager.STATUS_RUNNING || status == DownloadManager.STATUS_PENDING || status == DownloadManager.STATUS_PAUSED) {
+                                        progressListener?.onProgress("正在下载 v${info.latestVersion}", detail, pct, "downloading")
+                                        pollHandler.postDelayed(this, 300)
+                                    } else if (status == DownloadManager.STATUS_SUCCESSFUL) {
+                                        progressListener?.onProgress("v${info.latestVersion} 已就绪", "正在打开系统安装界面…", 100, "ready")
+                                    } else if (status == DownloadManager.STATUS_FAILED) {
+                                        progressListener?.onProgress("下载失败", "请点击关闭后重试", 0, "error")
+                                    }
+                                }
+                            } catch (_: Exception) {
+                            } finally {
+                                try { cur?.close() } catch (_: Exception) {}
+                            }
+                        }
+                    }
+                    pollRunnable = runnable
+                    pollHandler.postDelayed(runnable, 250)
 
                     val receiver = object : BroadcastReceiver() {
                         override fun onReceive(ctx: Context, intent: Intent) {
                             val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
                             if (id != downloadId) return
+                            pollRunnable?.let { pollHandler.removeCallbacks(it) }
+                            pollRunnable = null
                             try { appCtx.unregisterReceiver(this) } catch (_: Exception) {}
+                            activeReceiver = null
+                            activeDownloadId = -1L
                             val uri = dm.getUriForDownloadedFile(downloadId)
                             if (uri == null) {
+                                progressListener?.onProgress("下载失败", "请点击关闭后重试", 0, "error")
                                 Toast.makeText(appCtx, "下载失败，请点「检查更新」重试", Toast.LENGTH_SHORT).show()
                                 return
                             }
+                            progressListener?.onProgress("v${info.latestVersion} 已就绪", "已保存到 Download 目录", 100, "ready")
                             val install = Intent(Intent.ACTION_VIEW).apply {
                                 setDataAndType(uri, "application/vnd.android.package-archive")
                                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -195,6 +289,7 @@ object UpdateChecker {
                             }
                         }
                     }
+                    activeReceiver = receiver
 
                     val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

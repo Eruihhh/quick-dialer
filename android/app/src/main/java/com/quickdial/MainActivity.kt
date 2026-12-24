@@ -18,8 +18,10 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -40,6 +42,12 @@ class MainActivity : Activity() {
     private lateinit var btnPerm: Button
     private lateinit var btnUpdate: Button
     private lateinit var btnOpenDownloads: Button
+    private lateinit var updFloat: LinearLayout
+    private lateinit var tvUpdTitle: TextView
+    private lateinit var tvUpdPct: TextView
+    private lateinit var pbUpd: ProgressBar
+    private lateinit var tvUpdDetail: TextView
+    private lateinit var btnUpdCancel: Button
 
     private val handler = Handler(Looper.getMainLooper())
     // 必需：拨号 + 读通话状态 + 读通话记录（挂断后判断是否接通、取真实通话时长）
@@ -63,7 +71,39 @@ class MainActivity : Activity() {
         } catch (_: Exception) {}
 
         setContentView(buildUi())
-        UpdateChecker.checkAsync(this, manual = false)
+        UpdateChecker.setProgressListener(object : UpdateChecker.ProgressListener {
+            override fun onProgress(title: String, detail: String, percent: Int, mode: String) {
+                updFloat.visibility = View.VISIBLE
+                tvUpdTitle.text = title
+                tvUpdDetail.text = detail
+                pbUpd.progress = percent
+                tvUpdPct.text = when (mode) {
+                    "error" -> "失败"
+                    else -> "$percent%"
+                }
+                btnUpdCancel.text = if (mode == "downloading") "取消更新" else "关闭"
+                val border = when (mode) {
+                    "ready" -> "#6EE7B7"
+                    "error" -> "#FECACA"
+                    else -> "#CBD5E1"
+                }
+                val bg = when (mode) {
+                    "ready" -> "#ECFDF5"
+                    "error" -> "#FEF2F2"
+                    else -> "#FFFFFF"
+                }
+                updFloat.background = rounded(bg, border, 14)
+            }
+
+            override fun onHidden() {
+                updFloat.visibility = View.GONE
+            }
+        })
+    }
+
+    override fun onDestroy() {
+        UpdateChecker.setProgressListener(null)
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -371,11 +411,82 @@ class MainActivity : Activity() {
         body.addView(tipCard)
 
         page.addView(body, bodyLp)
-        return ScrollView(this).apply {
+        val scroll = ScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(Color.parseColor("#F2F5F9"))
             addView(page)
         }
+
+        // 右下角迷你下载进度条卡片（仅在下载更新时出现）
+        updFloat = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = rounded("#FFFFFF", "#CBD5E1", 14)
+            elevation = dp(8).toFloat()
+            visibility = View.GONE
+        }
+        val fHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        tvUpdTitle = TextView(this).apply {
+            text = "正在下载更新"
+            textSize = 12.5f
+            setTextColor(Color.parseColor("#0F172A"))
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        fHead.addView(tvUpdTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        tvUpdPct = TextView(this).apply {
+            text = "0%"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#2563EB"))
+            setTypeface(typeface, Typeface.BOLD)
+        }
+        fHead.addView(tvUpdPct)
+        updFloat.addView(fHead)
+
+        pbUpd = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progress = 0
+        }
+        updFloat.addView(pbUpd, LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, dp(8)
+        ).apply { topMargin = dp(8); bottomMargin = dp(6) })
+
+        val fFoot = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        tvUpdDetail = TextView(this).apply {
+            text = ""
+            textSize = 11f
+            setTextColor(Color.parseColor("#64748B"))
+        }
+        fFoot.addView(tvUpdDetail, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        btnUpdCancel = Button(this).apply {
+            text = "取消更新"
+            textSize = 11.5f
+            isAllCaps = false
+            setTextColor(Color.parseColor("#DC2626"))
+            stateListAnimator = null
+            setPadding(dp(10), 0, dp(10), 0)
+            background = rounded("#FEF2F2", "#FECACA", 8)
+            setOnClickListener { UpdateChecker.cancelActiveDownload(this@MainActivity) }
+        }
+        fFoot.addView(btnUpdCancel, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(28)))
+        updFloat.addView(fFoot)
+
+        val rootFrame = FrameLayout(this)
+        rootFrame.addView(scroll, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT,
+            FrameLayout.LayoutParams.MATCH_PARENT
+        ))
+        rootFrame.addView(updFloat, FrameLayout.LayoutParams(dp(260), LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+            gravity = Gravity.BOTTOM or Gravity.END
+            rightMargin = dp(14)
+            bottomMargin = dp(16)
+        })
+        return rootFrame
     }
 
     private fun refresh() {

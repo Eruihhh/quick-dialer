@@ -19,6 +19,7 @@ const DOWNLOAD_IDLE_TIMEOUT_MS = 20000;
 
 let activeDownloadReq = null;
 let activeDownloadCancelled = false;
+let activeDownloadDest = '';
 
 function parseVersion(v) {
   const cleaned = String(v || '').trim().replace(/^[vV]/, '').split('-', 1)[0];
@@ -433,6 +434,7 @@ function registerIpc(getWin, opts) {
     const destPath = path.join(destDir, assetName);
 
     activeDownloadCancelled = false;
+    activeDownloadDest = destPath;
     return downloadWithMirrors(url, destPath, (progress) => {
       sendToWin(win, 'update-progress', progress);
     });
@@ -444,6 +446,23 @@ function registerIpc(getWin, opts) {
       try { activeDownloadReq.destroy(); } catch (_) {}
       activeDownloadReq = null;
     }
+    const target = activeDownloadDest;
+    activeDownloadDest = '';
+    setTimeout(() => {
+      const cleanupPaths = [];
+      if (target) {
+        cleanupPaths.push(target, target + '.part');
+      }
+      try {
+        const tmpDir = path.join(app.getPath('temp'), 'quickdial-update');
+        if (fs.existsSync(tmpDir)) {
+          fs.readdirSync(tmpDir).forEach((f) => cleanupPaths.push(path.join(tmpDir, f)));
+        }
+      } catch (_) {}
+      cleanupPaths.forEach((p) => {
+        try { if (fs.existsSync(p)) fs.unlinkSync(p); } catch (_) {}
+      });
+    }, 150);
     return { ok: true };
   });
 
