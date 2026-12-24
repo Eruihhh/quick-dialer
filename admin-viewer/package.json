@@ -1,6 +1,6 @@
 {
   "name": "quickdial-hub-viewer",
-  "version": "1.9.3",
+  "version": "1.9.4",
   "description": "快捷拨号 · 通话后台查看器（独立窗口，不经过浏览器）",
   "main": "main.js",
   "author": "",
