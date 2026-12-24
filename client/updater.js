@@ -1,17 +1,21 @@
 'use strict';
-// ── GitHub Releases 自动检测更新 & 软件内部下载（零第三方依赖） ──
-// 每次启动时后台请求最新版本信息，支持应用内流式下载安装包并自动拉起安装。
-const { app, dialog, shell, ipcMain } = require('electron');
+// ── GitHub Releases 自动检测更新 & 镜像加速 & asar 增量热更新（零依赖） ──
+const { app, shell, ipcMain } = require('electron');
 const { spawn } = require('child_process');
 const https = require('https');
 const fs = require('fs');
 const path = require('path');
 
 const REPO = 'Eruihhh/quick-dialer';
+const MIRRORS = [
+  'https://gh-proxy.com/',
+  'https://ghproxy.net/',
+  '' // GitHub 直连兜底
+];
 const API_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
 const FALLBACK_URL = `https://github.com/${REPO}/releases/latest`;
-const DEFAULT_TIMEOUT_MS = 5000;
-const DOWNLOAD_IDLE_TIMEOUT_MS = 30000;
+const CHECK_TIMEOUT_MS = 6000;
+const DOWNLOAD_IDLE_TIMEOUT_MS = 20000;
 
 let activeDownloadReq = null;
 let activeDownloadCancelled = false;
@@ -65,6 +69,13 @@ function setIgnoredVersion(version) {
   } catch (_) {}
 }
 
+function buildCandidates(rawUrl) {
+  const u = String(rawUrl || '').trim();
+  if (!u) return [];
+  if (!/^https:\/\/github\.com\//i.test(u)) return [u];
+  return MIRRORS.map((prefix) => prefix + u);
+}
+
 function httpsGetJson(url, timeoutMs, redirectsLeft) {
   return new Promise((resolve) => {
     let parsed;
@@ -82,10 +93,10 @@ function httpsGetJson(url, timeoutMs, redirectsLeft) {
         port: parsed.port || 443,
         path: parsed.pathname + parsed.search,
         method: 'GET',
-        timeout: timeoutMs || DEFAULT_TIMEOUT_MS,
+        timeout: timeoutMs || CHECK_TIMEOUT_MS,
         agent: false,
         headers: {
-          Accept: 'application/vnd.github+json',
+          Accept: 'application/vnd.github+json, application/json',
           'User-Agent': `quick-dialer/${app.getVersion()}`
         }
       },
@@ -97,7 +108,8 @@ function httpsGetJson(url, timeoutMs, redirectsLeft) {
           redirectsLeft > 0
         ) {
           res.resume();
-          resolve(httpsGetJson(res.headers.location, timeoutMs, redirectsLeft - 1));
+          const next = new URL(res.headers.location, url).toString();
+          resolve(httpsGetJson(next, timeoutMs, redirectsLeft - 1));
           return;
         }
         if (res.statusCode !== 200) {
@@ -127,7 +139,15 @@ function httpsGetJson(url, timeoutMs, redirectsLeft) {
   });
 }
 
-function downloadFile(url, destPath, onProgress, redirectsLeft) {
+async function fetchJsonWithMirrors(urls) {
+  for (const url of urls) {
+    const data = await httpsGetJson(url, CHECK_TIMEOUT_MS, 4);
+    if (data) return data;
+  }
+  return null;
+}
+
+function downloadSingle(url, destPath, onProgress, redirectsLeft) {
   const maxRedirects = typeof redirectsLeft === 'number' ? redirectsLeft : 6;
   return new Promise((resolve) => {
     if (activeDownloadCancelled) {
@@ -165,12 +185,12 @@ function downloadFile(url, destPath, onProgress, redirectsLeft) {
         ) {
           res.resume();
           const nextUrl = new URL(res.headers.location, url).toString();
-          resolve(downloadFile(nextUrl, destPath, onProgress, maxRedirects - 1));
+          resolve(downloadSingle(nextUrl, destPath, onProgress, maxRedirects - 1));
           return;
         }
         if (res.statusCode !== 200) {
           res.resume();
-          resolve({ ok: false, msg: `下载失败（HTTP ${res.statusCode}）` });
+          resolve({ ok: false, msg: `HTTP ${res.statusCode}` });
           return;
         }
 
@@ -232,7 +252,7 @@ function downloadFile(url, destPath, onProgress, redirectsLeft) {
             fs.renameSync(partPath, destPath);
             finish({ ok: true, filePath: destPath, size: received });
           } catch (e) {
-            finish({ ok: false, msg: '保存安装包失败：' + e.message });
+            finish({ ok: false, msg: '保存更新包失败：' + e.message });
           }
         });
 
@@ -241,44 +261,55 @@ function downloadFile(url, destPath, onProgress, redirectsLeft) {
     );
 
     activeDownloadReq = req;
-
-    req.on('timeout', () => {
-      req.destroy(new Error('下载超时'));
-    });
-
+    req.on('timeout', () => req.destroy(new Error('下载超时')));
     req.on('error', (e) => {
       activeDownloadReq = null;
       resolve({
         ok: false,
         canceled: activeDownloadCancelled,
-        msg: activeDownloadCancelled ? '已取消下载' : ('网络连接失败：' + (e.message || e))
+        msg: activeDownloadCancelled ? '已取消下载' : ('连接失败：' + (e.message || e))
       });
     });
-
     req.end();
   });
 }
 
-function pickAsset(assets, matcher) {
-  if (!Array.isArray(assets) || !assets.length) return null;
-  if (typeof matcher === 'function') {
-    const matched = assets.find((a) => matcher(a));
-    if (matched) return matched;
+async function downloadWithMirrors(rawUrl, destPath, onProgress) {
+  const candidates = buildCandidates(rawUrl);
+  let lastRes = { ok: false, msg: '没有可用下载源' };
+  for (let i = 0; i < candidates.length; i++) {
+    if (activeDownloadCancelled) return { ok: false, canceled: true, msg: '已取消下载' };
+    const res = await downloadSingle(candidates[i], destPath, onProgress);
+    if (res.ok || res.canceled) return res;
+    lastRes = res;
   }
-  return assets.find((a) => /\.exe$/i.test(a.name || '')) || null;
+  return lastRes;
+}
+
+function canPatchAsar() {
+  try {
+    const asarPath = path.join(process.resourcesPath, 'app.asar');
+    if (!fs.existsSync(asarPath)) return false;
+    fs.accessSync(path.dirname(asarPath), fs.constants.W_OK);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+function extractVersionFromName(name, pattern) {
+  const m = String(name || '').match(pattern);
+  return m ? m[1] : '';
 }
 
 async function checkUpdate(opts) {
   const options = opts || {};
   const currentVersion = String(options.currentVersion || app.getVersion() || '0.0.0');
-  const data = await httpsGetJson(API_URL, options.timeoutMs || DEFAULT_TIMEOUT_MS, 3);
+  const data = await fetchJsonWithMirrors([API_URL]);
   if (!data || !data.tag_name) {
     return { ok: false, hasUpdate: false, currentVersion };
   }
 
-  const latestTag = String(data.tag_name).trim();
-  const latestVersion = latestTag.replace(/^[vV]/, '');
-  const hasUpdate = compareVersions(latestVersion, currentVersion) > 0;
   const assets = Array.isArray(data.assets)
     ? data.assets.map((a) => ({
         name: a.name || '',
@@ -287,11 +318,52 @@ async function checkUpdate(opts) {
         downloadUrl: a.browser_download_url || ''
       }))
     : [];
-  const preferred = pickAsset(assets, options.assetMatcher);
+
+  // 优先读取 manifest.json 按端独立比对版本，避免单改 APK 时桌面端误报有更新
+  let latestVersion = '';
+  let preferred = null;
+  let updateMode = 'exe';
+  const manifestAsset = assets.find((a) => a.name === 'manifest.json');
+  if (manifestAsset && manifestAsset.downloadUrl) {
+    const manifest = await fetchJsonWithMirrors(buildCandidates(manifestAsset.downloadUrl));
+    const entry = manifest && manifest.client;
+    if (entry && entry.version) {
+      latestVersion = String(entry.version).replace(/^[vV]/, '');
+      // 如果支持 asar 热更新且 release 提供了增量包，优先下载精简的 asar（几百 KB）
+      if (entry.patch && canPatchAsar()) {
+        const patchAsset = assets.find((a) => a.name === entry.patch);
+        if (patchAsset) {
+          preferred = patchAsset;
+          updateMode = 'asar';
+        }
+      }
+      if (!preferred && entry.file) {
+        preferred = assets.find((a) => a.name === entry.file) || null;
+        updateMode = 'exe';
+      }
+    }
+  }
+
+  // 回退逻辑：只从客户端安装包文件名解析版本，不盲目用整个 Release 的 tag_name
+  if (!latestVersion) {
+    const clientAsset = assets.find((a) => /QuickDial-Setup-.*\.exe$/i.test(a.name));
+    if (clientAsset) {
+      preferred = clientAsset;
+      latestVersion = extractVersionFromName(clientAsset.name, /QuickDial-Setup-v?([0-9]+(?:\.[0-9]+)*)\.exe/i);
+    }
+  }
+
+  if (!latestVersion) {
+    return { ok: true, hasUpdate: false, currentVersion };
+  }
+
+  const hasUpdate = compareVersions(latestVersion, currentVersion) > 0;
+  const latestTag = 'v' + latestVersion;
 
   return {
     ok: true,
     hasUpdate,
+    updateMode,
     currentVersion,
     latestTag,
     latestVersion,
@@ -351,7 +423,7 @@ function registerIpc(getWin, opts) {
   ipcMain.handle('download-update', async (_e, payload) => {
     const p = payload || {};
     const url = String(p.downloadUrl || '');
-    const assetName = String(p.assetName || 'QuickDial-Update.exe').replace(/[\\/:*?"<>|]/g, '_');
+    const assetName = String(p.assetName || 'QuickDial-Update.bin').replace(/[\\/:*?"<>|]/g, '_');
     if (!/^https:\/\//i.test(url)) {
       return { ok: false, msg: '无效的下载链接' };
     }
@@ -361,7 +433,7 @@ function registerIpc(getWin, opts) {
     const destPath = path.join(destDir, assetName);
 
     activeDownloadCancelled = false;
-    return downloadFile(url, destPath, (progress) => {
+    return downloadWithMirrors(url, destPath, (progress) => {
       sendToWin(win, 'update-progress', progress);
     });
   });
@@ -375,24 +447,40 @@ function registerIpc(getWin, opts) {
     return { ok: true };
   });
 
-  ipcMain.handle('install-update', async (_e, filePath) => {
+  ipcMain.handle('install-update', async (_e, payload) => {
+    const filePath = typeof payload === 'string' ? payload : (payload && payload.filePath);
+    const mode = typeof payload === 'object' && payload && payload.mode ? payload.mode : (/\.asar$/i.test(filePath || '') ? 'asar' : 'exe');
     if (!filePath || !fs.existsSync(filePath)) {
-      return { ok: false, msg: '安装包不存在，请重新下载' };
+      return { ok: false, msg: '更新包不存在，请重新下载' };
     }
     if (process.platform === 'win32') {
       try {
         const currentExe = process.execPath;
         const batPath = path.join(app.getPath('temp'), 'quickdial-client-update.bat');
-        const script = [
-          '@echo off',
-          'chcp 65001 >nul',
-          'timeout /t 2 /nobreak >nul',
-          `"${filePath}" /S`,
-          'timeout /t 2 /nobreak >nul',
-          `if exist "${currentExe}" start "" "${currentExe}"`,
-          `del /f /q "${filePath}" >nul 2>nul`,
-          'del "%~f0"'
-        ].join('\r\n');
+        let script;
+        if (mode === 'asar') {
+          const targetAsar = path.join(process.resourcesPath, 'app.asar');
+          script = [
+            '@echo off',
+            'chcp 65001 >nul',
+            'timeout /t 2 /nobreak >nul',
+            `copy /y "${filePath}" "${targetAsar}" >nul`,
+            `start "" "${currentExe}"`,
+            `del /f /q "${filePath}" >nul 2>nul`,
+            'del "%~f0"'
+          ].join('\r\n');
+        } else {
+          script = [
+            '@echo off',
+            'chcp 65001 >nul',
+            'timeout /t 2 /nobreak >nul',
+            `"${filePath}" /S`,
+            'timeout /t 2 /nobreak >nul',
+            `if exist "${currentExe}" start "" "${currentExe}"`,
+            `del /f /q "${filePath}" >nul 2>nul`,
+            'del "%~f0"'
+          ].join('\r\n');
+        }
         fs.writeFileSync(batPath, script, 'utf8');
         const child = spawn('cmd.exe', ['/c', batPath], {
           detached: true,
@@ -405,12 +493,12 @@ function registerIpc(getWin, opts) {
         }, 400);
         return { ok: true };
       } catch (e) {
-        return { ok: false, msg: '启动静默更新失败：' + e.message };
+        return { ok: false, msg: '启动更新失败：' + e.message };
       }
     }
     const err = await shell.openPath(filePath);
     if (err) {
-      return { ok: false, msg: '启动安装程序失败：' + err };
+      return { ok: false, msg: '启动更新失败：' + err };
     }
     setTimeout(() => {
       try { app.quit(); } catch (_) {}
@@ -431,11 +519,12 @@ function registerIpc(getWin, opts) {
 
 module.exports = {
   REPO,
+  MIRRORS,
   API_URL,
   parseVersion,
   compareVersions,
   checkUpdate,
-  downloadFile,
+  downloadWithMirrors,
   notifyIfUpdate,
   scheduleStartupCheck,
   registerIpc

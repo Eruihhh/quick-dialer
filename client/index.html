@@ -2236,7 +2236,9 @@ function openUpdateModal(info){
   updFilePath = '';
   $('updTitle').textContent = '发现新版本 ' + info.latestTag;
   $('updSub').textContent = '当前 v' + info.currentVersion;
-  $('updAsset').textContent = info.assetName ? ('安装包：' + info.assetName) : '更新源：GitHub Releases';
+  $('updAsset').textContent = info.assetName
+    ? ((info.updateMode === 'asar' ? '增量热更新包：' : '安装包：') + info.assetName)
+    : '更新源：国内镜像 / GitHub';
   $('updSize').textContent = info.assetSize ? fmtBytes(info.assetSize) : '';
   $('updNotes').textContent = info.notes ? info.notes : '（暂无更新说明）';
   $('updProgWrap').classList.remove('on');
@@ -2335,7 +2337,7 @@ if($('updFloatInstall')){
     if(updState !== 'ready' || !updFilePath) return;
     $('updFloatInstall').disabled = true;
     $('updFloatInstall').textContent = '重启中…';
-    window.qd.installUpdate(updFilePath).then(function(r){
+    window.qd.installUpdate({ filePath: updFilePath, mode: updInfo ? updInfo.updateMode : 'exe' }).then(function(r){
       if(!r || !r.ok){
         $('updFloatInstall').disabled = false;
         $('updFloatInstall').textContent = '重启更新';
@@ -2369,7 +2371,7 @@ if($('updAction')){
     if(updState === 'ready' && updFilePath){
       $('updAction').disabled = true;
       $('updAction').textContent = '正在重启更新…';
-      window.qd.installUpdate(updFilePath).then(function(r){
+      window.qd.installUpdate({ filePath: updFilePath, mode: updInfo ? updInfo.updateMode : 'exe' }).then(function(r){
         if(!r || !r.ok){
           $('updAction').disabled = false;
           $('updAction').textContent = '重试更新';

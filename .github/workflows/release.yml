@@ -21,7 +21,7 @@ jobs:
         with:
           node-version: '20'
 
-      - name: Build Windows Client
+      - name: Build Windows Client & asar patch
         working-directory: client
         run: |
           npm ci
@@ -31,21 +31,33 @@ jobs:
           $exe = Get-ChildItem build-out -Filter "*.exe" | Where-Object { $_.Name -notmatch "blockmap" } | Select-Object -First 1
           if (-not $exe) { throw "Client exe not found in client/build-out" }
           Copy-Item $exe.FullName "../release-out/QuickDial-Setup-$ver.exe"
+          $asar = Join-Path "build-out/win-unpacked/resources" "app.asar"
+          if (Test-Path $asar) {
+            Copy-Item $asar "../release-out/client-app-$ver.asar"
+          }
+          $ver | Set-Content -NoNewline "../release-out/client.version"
 
-      - name: Build Admin Viewer
+      - name: Build Admin Viewer & asar patch
         working-directory: admin-viewer
         run: |
           npm ci
           npm run dist
+          $ver = (Get-Content package.json | ConvertFrom-Json).version
           $exe = Get-ChildItem build-out -Filter "*.exe" | Select-Object -First 1
           if (-not $exe) { throw "Admin viewer exe not found in admin-viewer/build-out" }
+          Copy-Item $exe.FullName "../release-out/QuickDial-AdminViewer-$ver.exe"
           Copy-Item $exe.FullName "../release-out/QuickDial-AdminViewer.exe"
+          $asar = Join-Path "build-out/win-unpacked/resources" "app.asar"
+          if (Test-Path $asar) {
+            Copy-Item $asar "../release-out/viewer-app-$ver.asar"
+          }
+          $ver | Set-Content -NoNewline "../release-out/viewer.version"
 
       - name: Upload Windows artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-binaries
-          path: release-out/*.exe
+          path: release-out/*
 
   build-android:
     runs-on: ubuntu-latest
@@ -85,12 +97,13 @@ jobs:
           mkdir -p ../release-out
           VER=$(grep -oE 'versionName = "[^"]+"' app/build.gradle.kts | cut -d'"' -f2)
           cp app/build/outputs/apk/release/app-release.apk "../release-out/quickdial-${VER}.apk"
+          printf '%s' "$VER" > ../release-out/android.version
 
       - name: Upload Android artifact
         uses: actions/upload-artifact@v4
         with:
           name: android-apk
-          path: release-out/*.apk
+          path: release-out/*
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -108,6 +121,39 @@ jobs:
         with:
           name: android-apk
           path: release-assets
+
+      - name: Generate manifest.json
+        run: |
+          CV=$(tr -d '\r\n' < release-assets/client.version)
+          VV=$(tr -d '\r\n' < release-assets/viewer.version)
+          AV=$(tr -d '\r\n' < release-assets/android.version)
+          rm -f release-assets/client.version release-assets/viewer.version release-assets/android.version
+          node -e '
+            const fs = require("fs");
+            const cv = process.argv[1], vv = process.argv[2], av = process.argv[3];
+            const has = (f) => fs.existsSync("release-assets/" + f);
+            const sz = (f) => has(f) ? fs.statSync("release-assets/" + f).size : 0;
+            const manifest = {
+              client: {
+                version: cv,
+                file: "QuickDial-Setup-" + cv + ".exe",
+                patch: has("client-app-" + cv + ".asar") ? "client-app-" + cv + ".asar" : "",
+                patchSize: sz("client-app-" + cv + ".asar")
+              },
+              viewer: {
+                version: vv,
+                file: "QuickDial-AdminViewer-" + vv + ".exe",
+                patch: has("viewer-app-" + vv + ".asar") ? "viewer-app-" + vv + ".asar" : "",
+                patchSize: sz("viewer-app-" + vv + ".asar")
+              },
+              android: {
+                version: av,
+                file: "quickdial-" + av + ".apk"
+              }
+            };
+            fs.writeFileSync("release-assets/manifest.json", JSON.stringify(manifest, null, 2));
+            console.log(JSON.stringify(manifest, null, 2));
+          ' "$CV" "$VV" "$AV"
 
       - name: List assets
         run: ls -lh release-assets

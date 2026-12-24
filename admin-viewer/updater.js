@@ -1,5 +1,5 @@
 'use strict';
-// ── GitHub Releases 自动检测更新 & 软件内部下载替换（零第三方依赖） ──
+// ── GitHub Releases 自动检测更新（镜像加速 + 独立版本比对 + 自动替换重启） ──
 const { app, dialog, shell } = require('electron');
 const { spawn } = require('child_process');
 const https = require('https');
@@ -7,10 +7,15 @@ const fs = require('fs');
 const path = require('path');
 
 const REPO = 'Eruihhh/quick-dialer';
+const MIRRORS = [
+  'https://gh-proxy.com/',
+  'https://ghproxy.net/',
+  ''
+];
 const API_URL = `https://api.github.com/repos/${REPO}/releases/latest`;
 const FALLBACK_URL = `https://github.com/${REPO}/releases/latest`;
-const DEFAULT_TIMEOUT_MS = 5000;
-const DOWNLOAD_IDLE_TIMEOUT_MS = 30000;
+const CHECK_TIMEOUT_MS = 6000;
+const DOWNLOAD_IDLE_TIMEOUT_MS = 20000;
 
 function parseVersion(v) {
   const cleaned = String(v || '').trim().replace(/^[vV]/, '').split('-', 1)[0];
@@ -61,6 +66,13 @@ function setIgnoredVersion(version) {
   } catch (_) {}
 }
 
+function buildCandidates(rawUrl) {
+  const u = String(rawUrl || '').trim();
+  if (!u) return [];
+  if (!/^https:\/\/github\.com\//i.test(u)) return [u];
+  return MIRRORS.map((prefix) => prefix + u);
+}
+
 function httpsGetJson(url, timeoutMs, redirectsLeft) {
   return new Promise((resolve) => {
     let parsed;
@@ -78,10 +90,10 @@ function httpsGetJson(url, timeoutMs, redirectsLeft) {
         port: parsed.port || 443,
         path: parsed.pathname + parsed.search,
         method: 'GET',
-        timeout: timeoutMs || DEFAULT_TIMEOUT_MS,
+        timeout: timeoutMs || CHECK_TIMEOUT_MS,
         agent: false,
         headers: {
-          Accept: 'application/vnd.github+json',
+          Accept: 'application/vnd.github+json, application/json',
           'User-Agent': `quick-dialer-viewer/${app.getVersion()}`
         }
       },
@@ -93,7 +105,8 @@ function httpsGetJson(url, timeoutMs, redirectsLeft) {
           redirectsLeft > 0
         ) {
           res.resume();
-          resolve(httpsGetJson(res.headers.location, timeoutMs, redirectsLeft - 1));
+          const next = new URL(res.headers.location, url).toString();
+          resolve(httpsGetJson(next, timeoutMs, redirectsLeft - 1));
           return;
         }
         if (res.statusCode !== 200) {
@@ -123,7 +136,15 @@ function httpsGetJson(url, timeoutMs, redirectsLeft) {
   });
 }
 
-function downloadFile(url, destPath, onProgress, redirectsLeft) {
+async function fetchJsonWithMirrors(urls) {
+  for (const url of urls) {
+    const data = await httpsGetJson(url, CHECK_TIMEOUT_MS, 4);
+    if (data) return data;
+  }
+  return null;
+}
+
+function downloadSingle(url, destPath, onProgress, redirectsLeft) {
   const maxRedirects = typeof redirectsLeft === 'number' ? redirectsLeft : 6;
   return new Promise((resolve) => {
     let parsed;
@@ -154,12 +175,12 @@ function downloadFile(url, destPath, onProgress, redirectsLeft) {
         ) {
           res.resume();
           const nextUrl = new URL(res.headers.location, url).toString();
-          resolve(downloadFile(nextUrl, destPath, onProgress, maxRedirects - 1));
+          resolve(downloadSingle(nextUrl, destPath, onProgress, maxRedirects - 1));
           return;
         }
         if (res.statusCode !== 200) {
           res.resume();
-          resolve({ ok: false, msg: `下载失败（HTTP ${res.statusCode}）` });
+          resolve({ ok: false, msg: `HTTP ${res.statusCode}` });
           return;
         }
         const total = parseInt(res.headers['content-length'] || '0', 10) || 0;
@@ -194,6 +215,17 @@ function downloadFile(url, destPath, onProgress, redirectsLeft) {
   });
 }
 
+async function downloadWithMirrors(rawUrl, destPath, onProgress) {
+  const candidates = buildCandidates(rawUrl);
+  let lastRes = { ok: false, msg: '没有可用下载源' };
+  for (const url of candidates) {
+    const res = await downloadSingle(url, destPath, onProgress);
+    if (res.ok) return res;
+    lastRes = res;
+  }
+  return lastRes;
+}
+
 function replaceSelfAndRestart(newFilePath) {
   const currentExe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
   const batPath = path.join(app.getPath('temp'), 'quickdial-viewer-update.bat');
@@ -219,22 +251,43 @@ function replaceSelfAndRestart(newFilePath) {
 
 async function checkUpdate() {
   const currentVersion = String(app.getVersion() || '0.0.0');
-  const data = await httpsGetJson(API_URL, DEFAULT_TIMEOUT_MS, 3);
+  const data = await fetchJsonWithMirrors([API_URL]);
   if (!data || !data.tag_name) return null;
 
-  const latestTag = String(data.tag_name).trim();
-  const latestVersion = latestTag.replace(/^[vV]/, '');
-  if (compareVersions(latestVersion, currentVersion) <= 0) return null;
-
   const assets = Array.isArray(data.assets) ? data.assets : [];
-  const preferred =
-    assets.find((a) => /adminviewer|后台查看/i.test(a.name || '')) ||
-    assets.find((a) => /\.exe$/i.test(a.name || '')) ||
-    null;
+
+  // 优先读取 manifest.json 按查看器独立版本比对，避免单改 APK 时误报有更新
+  let latestVersion = '';
+  let preferred = null;
+  const manifestAsset = assets.find((a) => a.name === 'manifest.json');
+  if (manifestAsset && manifestAsset.browser_download_url) {
+    const manifest = await fetchJsonWithMirrors(buildCandidates(manifestAsset.browser_download_url));
+    const entry = manifest && manifest.viewer;
+    if (entry && entry.version) {
+      latestVersion = String(entry.version).replace(/^[vV]/, '');
+      if (entry.file) {
+        preferred = assets.find((a) => a.name === entry.file) || null;
+      }
+    }
+  }
+
+  // 回退逻辑：只认带版本号的 viewer 文件名，绝不盲目用整个 Release tag 误报
+  if (!latestVersion) {
+    const viewerAsset = assets.find((a) => /QuickDial-AdminViewer-v?([0-9]+(?:\.[0-9]+)*)\.exe/i.test(a.name || ''));
+    if (viewerAsset) {
+      preferred = viewerAsset;
+      const m = viewerAsset.name.match(/QuickDial-AdminViewer-v?([0-9]+(?:\.[0-9]+)*)\.exe/i);
+      latestVersion = m ? m[1] : '';
+    }
+  }
+
+  if (!latestVersion || compareVersions(latestVersion, currentVersion) <= 0) {
+    return null;
+  }
 
   return {
     currentVersion,
-    latestTag,
+    latestTag: 'v' + latestVersion,
     latestVersion,
     releaseUrl: data.html_url || FALLBACK_URL,
     downloadUrl: (preferred && preferred.browser_download_url) || '',
@@ -273,7 +326,7 @@ async function promptUpdate(win, manual) {
       detail:
         '更新内容：\n' +
         formatNotes(info.notes) +
-        (info.assetName ? `\n\n对应安装包：${info.assetName}` : ''),
+        (info.assetName ? `\n\n对应安装包：${info.assetName}\n下载将自动优先走国内镜像加速。` : ''),
       buttons: ['立即下载更新', '浏览器打开', '忽略此版本', '稍后'],
       defaultId: 0,
       cancelId: 3
@@ -283,7 +336,7 @@ async function promptUpdate(win, manual) {
       const targetExe = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath;
       const tmpPath = path.join(path.dirname(targetExe), path.basename(targetExe) + '.new');
       if (win && !win.isDestroyed()) win.setTitle(`快捷拨号 · 通话后台 v${app.getVersion()}（后台下载更新 0%）`);
-      const dl = await downloadFile(info.downloadUrl, tmpPath, (p) => {
+      const dl = await downloadWithMirrors(info.downloadUrl, tmpPath, (p) => {
         if (win && !win.isDestroyed()) {
           win.setTitle(`快捷拨号 · 通话后台 v${app.getVersion()}（后台下载更新 ${p.percent}%）`);
         }
@@ -296,7 +349,7 @@ async function promptUpdate(win, manual) {
           const errRes = await dialog.showMessageBox(win, {
             type: 'warning',
             title: '下载失败',
-            message: '软件内部下载更新失败',
+            message: '后台下载更新失败',
             detail: (dl.msg || '请检查网络') + '\n是否改用浏览器打开下载页？',
             buttons: ['浏览器打开', '关闭'],
             defaultId: 0
@@ -314,7 +367,7 @@ async function promptUpdate(win, manual) {
       dialog.showMessageBox(win, {
         type: 'warning',
         title: '检查更新',
-        message: '暂时无法连接到 GitHub 检查更新，请检查网络后重试。',
+        message: '暂时无法连接到更新源，请检查网络后重试。',
         buttons: ['确定']
       });
     }
@@ -329,4 +382,4 @@ function scheduleStartupCheck(getWin, delayMs) {
   }, typeof delayMs === 'number' ? delayMs : 1500);
 }
 
-module.exports = { checkUpdate, downloadFile, promptUpdate, scheduleStartupCheck, compareVersions };
+module.exports = { checkUpdate, downloadWithMirrors, promptUpdate, scheduleStartupCheck, compareVersions };

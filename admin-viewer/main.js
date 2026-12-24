@@ -141,10 +141,72 @@ function createWindow() {
     scheduleRetry();
   });
 
+  const themeCss = `
+    :root{
+      --bg:#F2F5F9 !important; --card:#FFFFFF !important; --ink:#0F172A !important; --muted:#64748B !important;
+      --line:#E2E8F0 !important; --soft:#F8FAFC !important;
+      --brand:#1E3A8A !important; --brand2:#2563EB !important; --ok:#059669 !important; --okbg:#ECFDF5 !important;
+      --warn:#D97706 !important; --warnbg:#FFFBEB !important; --graybg:#F1F5F9 !important; --red:#DC2626 !important; --redbg:#FEF2F2 !important;
+    }
+    body{background:radial-gradient(1100px 420px at 18% -10%, #DBEAFE 0%, rgba(219,234,254,0) 60%), #F2F5F9 !important;color:#0F172A !important}
+    .login-wrap{background:radial-gradient(1000px 520px at 15% -10%, #3B82F6 0%, #1E3A8A 48%, #0F172A 100%) !important}
+    .topbar{background:linear-gradient(90deg,#0F172A 0%,#1E3A8A 65%,#1D4ED8 100%) !important;box-shadow:0 2px 12px rgba(15,23,42,.18) !important}
+    .kpi,.panel{box-shadow:0 1px 2px rgba(15,23,42,.04),0 2px 8px rgba(15,23,42,.03) !important;border-color:#E2E8F0 !important}
+    .kpi{position:relative;overflow:hidden}
+    .kpi::before{content:"";position:absolute;left:0;top:0;right:0;height:3px;background:#2563EB}
+    .ph{background:#FAFCFF !important}
+    #qd-viewer-bar{
+      position:fixed;right:16px;bottom:16px;z-index:99999;display:flex;align-items:center;gap:8px;
+      background:rgba(15,23,42,.92);color:#fff;padding:7px 10px 7px 12px;border-radius:999px;
+      box-shadow:0 8px 24px rgba(15,23,42,.28);font-family:"Segoe UI","Microsoft YaHei",sans-serif;font-size:12px;
+      backdrop-filter:blur(6px);
+    }
+    #qd-viewer-bar .qv-ver{opacity:.82;font-variant-numeric:tabular-nums;font-weight:600}
+    #qd-viewer-bar button{
+      border:none;border-radius:999px;padding:4px 11px;font-size:12px;font-weight:500;cursor:pointer;
+      background:#2563EB;color:#fff;transition:opacity .15s;
+    }
+    #qd-viewer-bar button.sec{background:rgba(255,255,255,.16)}
+    #qd-viewer-bar button:hover{opacity:.88}
+  `;
+
+  function injectViewerBarAndTheme() {
+    if (!win || win.isDestroyed()) return;
+    win.webContents.insertCSS(themeCss).catch(() => {});
+    const ver = app.getVersion();
+    const js = `
+      (function(){
+        if (document.getElementById('qd-viewer-bar')) return;
+        var bar = document.createElement('div');
+        bar.id = 'qd-viewer-bar';
+        bar.innerHTML =
+          '<span class="qv-ver">v${ver}</span>' +
+          '<button type="button" id="qd-v-check">检查更新</button>' +
+          '<button type="button" class="sec" id="qd-v-reload">刷新</button>';
+        document.body.appendChild(bar);
+        document.getElementById('qd-v-check').onclick = function(){
+          location.href = 'qd-action://check-update';
+        };
+        document.getElementById('qd-v-reload').onclick = function(){
+          location.reload();
+        };
+      })();
+    `;
+    win.webContents.executeJavaScript(js).catch(() => {});
+  }
+
+  win.webContents.on('will-navigate', (e, url) => {
+    if (url === 'qd-action://check-update') {
+      e.preventDefault();
+      updater.promptUpdate(win, true);
+    }
+  });
+
   win.webContents.on('did-finish-load', () => {
     if (win.webContents.getURL().startsWith(TARGET)) {
-      win.setTitle('快捷拨号 · 通话后台');
+      win.setTitle(`快捷拨号 · 通话后台 v${app.getVersion()}`);
     }
+    injectViewerBarAndTheme();
   });
 
   // 外部链接用系统浏览器打开，不在查看器里跳出

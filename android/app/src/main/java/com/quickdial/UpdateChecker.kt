@@ -26,6 +26,11 @@ object UpdateChecker {
     private const val REPO = "Eruihhh/quick-dialer"
     private const val API_URL = "https://api.github.com/repos/$REPO/releases/latest"
     private const val FALLBACK_URL = "https://github.com/$REPO/releases/latest"
+    private val MIRRORS = listOf(
+        "https://gh-proxy.com/",
+        "https://ghproxy.net/",
+        ""
+    )
     private const val PREF_NAME = "qd_update"
     private const val KEY_IGNORED = "ignored_version"
     private val APK_VER_PATTERN = Pattern.compile("quickdial[-_]?v?([0-9]+(?:\\.[0-9]+)*)\\.apk", Pattern.CASE_INSENSITIVE)
@@ -56,7 +61,7 @@ object UpdateChecker {
                     if (manual) {
                         AlertDialog.Builder(activity)
                             .setTitle("检查更新")
-                            .setMessage("暂时无法连接到 GitHub 检查更新，请检查网络后重试。")
+                            .setMessage("暂时无法连接到更新源，请检查网络后重试。")
                             .setPositiveButton("打开下载页") { _, _ -> openUrl(activity, FALLBACK_URL) }
                             .setNegativeButton("知道了", null)
                             .show()
@@ -81,6 +86,7 @@ object UpdateChecker {
 
                 val detail = buildString {
                     append("发现新版本 v${info.latestVersion}（当前 v$currentVersion）")
+                    append("\n将自动优先通过国内镜像加速下载。")
                     if (info.notes.isNotBlank()) {
                         val trimmed = if (info.notes.length > 300) info.notes.take(300) + "…" else info.notes
                         append("\n\n").append(trimmed)
@@ -102,6 +108,31 @@ object UpdateChecker {
                     .show()
             }
         }.start()
+    }
+
+    private fun buildMirrorUrl(rawUrl: String): String {
+        if (!rawUrl.startsWith("https://github.com/")) return rawUrl
+        for (prefix in MIRRORS) {
+            if (prefix.isEmpty()) return rawUrl
+            val candidate = prefix + rawUrl
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(candidate).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "HEAD"
+                    instanceFollowRedirects = true
+                    connectTimeout = 3500
+                    readTimeout = 3500
+                    setRequestProperty("User-Agent", "quick-dialer-android")
+                }
+                if (conn.responseCode in 200..299) {
+                    return candidate
+                }
+            } catch (_: Exception) {
+            } finally {
+                conn?.disconnect()
+            }
+        }
+        return MIRRORS.first() + rawUrl
     }
 
     private fun startDownloadAndInstall(activity: Activity, info: UpdateInfo) {
@@ -126,64 +157,81 @@ object UpdateChecker {
             return
         }
 
-        try {
-            val fileName = info.assetName.ifBlank { "quickdial-${info.latestVersion}.apk" }
-            val req = DownloadManager.Request(Uri.parse(info.downloadUrl))
-                .setTitle("快捷拨号 v${info.latestVersion}")
-                .setDescription("正在下载更新包…")
-                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
-                .setMimeType("application/vnd.android.package-archive")
+        Toast.makeText(activity, "正在选择最快下载源…", Toast.LENGTH_SHORT).show()
+        Thread {
+            val fastUrl = buildMirrorUrl(info.downloadUrl)
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    val fileName = info.assetName.ifBlank { "quickdial-${info.latestVersion}.apk" }
+                    val req = DownloadManager.Request(Uri.parse(fastUrl))
+                        .setTitle("快捷拨号 v${info.latestVersion}")
+                        .setDescription("正在通过镜像加速下载…")
+                        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                        .setMimeType("application/vnd.android.package-archive")
 
-            val downloadId = dm.enqueue(req)
-            Toast.makeText(activity, "已开始下载到「下载 / Download」目录，完成后自动打开安装界面", Toast.LENGTH_LONG).show()
+                    val downloadId = dm.enqueue(req)
+                    Toast.makeText(appCtx, "已开始下载到「下载 / Download」目录，完成后自动打开安装", Toast.LENGTH_LONG).show()
 
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(ctx: Context, intent: Intent) {
-                    val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
-                    if (id != downloadId) return
-                    try { appCtx.unregisterReceiver(this) } catch (_: Exception) {}
-                    val uri = dm.getUriForDownloadedFile(downloadId)
-                    if (uri == null) {
-                        Toast.makeText(appCtx, "下载失败，请稍后重试", Toast.LENGTH_SHORT).show()
-                        return
+                    val receiver = object : BroadcastReceiver() {
+                        override fun onReceive(ctx: Context, intent: Intent) {
+                            val id = intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
+                            if (id != downloadId) return
+                            try { appCtx.unregisterReceiver(this) } catch (_: Exception) {}
+                            val uri = dm.getUriForDownloadedFile(downloadId)
+                            if (uri == null) {
+                                Toast.makeText(appCtx, "下载失败，请点「检查更新」重试", Toast.LENGTH_SHORT).show()
+                                return
+                            }
+                            val install = Intent(Intent.ACTION_VIEW).apply {
+                                setDataAndType(uri, "application/vnd.android.package-archive")
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            try {
+                                appCtx.startActivity(install)
+                            } catch (_: Exception) {
+                                Toast.makeText(appCtx, "请点击「打开更新下载目录」手动安装", Toast.LENGTH_LONG).show()
+                            }
+                        }
                     }
-                    val install = Intent(Intent.ACTION_VIEW).apply {
-                        setDataAndType(uri, "application/vnd.android.package-archive")
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+                    val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        appCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+                    } else {
+                        appCtx.registerReceiver(receiver, filter)
                     }
-                    try {
-                        appCtx.startActivity(install)
-                    } catch (_: Exception) {
-                        Toast.makeText(appCtx, "无法打开安装界面，请在通知栏点击安装包安装", Toast.LENGTH_LONG).show()
-                    }
+                } catch (_: Exception) {
+                    openUrl(activity, fastUrl)
                 }
             }
+        }.start()
+    }
 
-            val filter = IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                appCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-            } else {
-                appCtx.registerReceiver(receiver, filter)
+    private fun httpGetText(url: String, currentVersion: String): String? {
+        var conn: HttpURLConnection? = null
+        return try {
+            conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = true
+                connectTimeout = 6000
+                readTimeout = 6000
+                setRequestProperty("Accept", "application/vnd.github+json, application/json")
+                setRequestProperty("User-Agent", "quick-dialer-android/$currentVersion")
             }
+            if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
+            BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
         } catch (_: Exception) {
-            openUrl(activity, info.downloadUrl)
+            null
+        } finally {
+            conn?.disconnect()
         }
     }
 
     private fun fetchLatest(currentVersion: String): UpdateInfo? {
-        var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(API_URL).openConnection() as HttpURLConnection).apply {
-                requestMethod = "GET"
-                connectTimeout = 5000
-                readTimeout = 5000
-                setRequestProperty("Accept", "application/vnd.github+json")
-                setRequestProperty("User-Agent", "quick-dialer-android/$currentVersion")
-            }
-            if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
-            val body = BufferedReader(InputStreamReader(conn.inputStream, Charsets.UTF_8)).use { it.readText() }
+            val body = httpGetText(API_URL, currentVersion) ?: return null
             val json = JSONObject(body)
             val tag = json.optString("tag_name", "").trim()
             val htmlUrl = json.optString("html_url", FALLBACK_URL).ifBlank { FALLBACK_URL }
@@ -192,24 +240,49 @@ object UpdateChecker {
             var apkUrl = ""
             var apkName = ""
             var apkVersion = ""
+            var manifestUrl = ""
+
             val assets = json.optJSONArray("assets")
             if (assets != null) {
                 for (i in 0 until assets.length()) {
                     val a = assets.optJSONObject(i) ?: continue
                     val name = a.optString("name", "")
-                    if (name.endsWith(".apk", ignoreCase = true)) {
-                        apkUrl = a.optString("browser_download_url", "")
+                    val url = a.optString("browser_download_url", "")
+                    if (name == "manifest.json") {
+                        manifestUrl = url
+                    } else if (name.endsWith(".apk", ignoreCase = true) && apkUrl.isBlank()) {
+                        apkUrl = url
                         apkName = name
                         val m = APK_VER_PATTERN.matcher(name)
                         if (m.find()) {
                             apkVersion = m.group(1) ?: ""
                         }
-                        break
                     }
                 }
             }
 
-            // 优先按 APK 文件名中的版本号（如 quickdial-1.3.apk）比较，避免和桌面端 Release Tag 混淆误报
+            // 优先从 manifest.json 读取安卓独立版本号，避免跨端误报
+            if (manifestUrl.isNotBlank()) {
+                for (prefix in MIRRORS) {
+                    val mText = httpGetText(prefix + manifestUrl, currentVersion) ?: continue
+                    try {
+                        val mJson = JSONObject(mText)
+                        val aObj = mJson.optJSONObject("android")
+                        if (aObj != null) {
+                            val mv = aObj.optString("version", "").trim()
+                            if (mv.isNotBlank()) {
+                                apkVersion = mv.removePrefix("v").removePrefix("V")
+                            }
+                            val mf = aObj.optString("file", "").trim()
+                            if (mf.isNotBlank() && apkName.isBlank()) {
+                                apkName = mf
+                            }
+                        }
+                        break
+                    } catch (_: Exception) {}
+                }
+            }
+
             val latestVer = apkVersion.ifBlank { tag.removePrefix("v").removePrefix("V") }
             if (latestVer.isBlank()) return null
 
@@ -224,8 +297,6 @@ object UpdateChecker {
             )
         } catch (_: Exception) {
             null
-        } finally {
-            conn?.disconnect()
         }
     }
 
