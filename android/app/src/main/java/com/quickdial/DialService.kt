@@ -319,13 +319,26 @@ class DialService : Service() {
             return false
         }
         val uri = Uri.parse("tel:" + Uri.encode(number))
+        val savedSim = SimHelper.getSaved(this)
+        val simHandle = SimHelper.resolvePhoneAccountHandle(this)
 
-        // 首选 TelecomManager：官方拨号入口，后台也能起
+        // 首选 TelecomManager：官方拨号入口，后台也能起；传入指定 PhoneAccountHandle 可跳过双卡选卡弹窗
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
                 val telecom = getSystemService(TelecomManager::class.java)
                 if (telecom != null) {
-                    telecom.placeCall(uri, Bundle())
+                    val extras = Bundle()
+                    if (simHandle != null) {
+                        extras.putParcelable(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, simHandle)
+                    }
+                    if (savedSim.slotIndex >= 0) {
+                        extras.putInt("com.android.phone.extra.slot", savedSim.slotIndex)
+                        extras.putInt("simSlot", savedSim.slotIndex)
+                    }
+                    if (savedSim.subId >= 0) {
+                        extras.putInt("subscription", savedSim.subId)
+                    }
+                    telecom.placeCall(uri, extras)
                     return true
                 }
             } catch (e: Exception) {
@@ -333,10 +346,20 @@ class DialService : Service() {
             }
         }
 
-        // 兜底：ACTION_CALL
+        // 兜底：ACTION_CALL（同样附加 SIM 卡选择参数，兼容各厂商 ROM）
         return try {
             val i = Intent(Intent.ACTION_CALL, uri)
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (simHandle != null) {
+                i.putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, simHandle)
+            }
+            if (savedSim.slotIndex >= 0) {
+                i.putExtra("com.android.phone.extra.slot", savedSim.slotIndex)
+                i.putExtra("simSlot", savedSim.slotIndex)
+            }
+            if (savedSim.subId >= 0) {
+                i.putExtra("subscription", savedSim.subId)
+            }
             startActivity(i)
             true
         } catch (e: Exception) {

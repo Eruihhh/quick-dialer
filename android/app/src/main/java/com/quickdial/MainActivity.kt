@@ -42,6 +42,8 @@ class MainActivity : Activity() {
     private lateinit var btnPerm: Button
     private lateinit var btnUpdate: Button
     private lateinit var btnOpenDownloads: Button
+    private lateinit var tvSimCurrent: TextView
+    private lateinit var simListContainer: LinearLayout
     private lateinit var updFloat: LinearLayout
     private lateinit var tvUpdTitle: TextView
     private lateinit var tvUpdPct: TextView
@@ -56,7 +58,10 @@ class MainActivity : Activity() {
         Manifest.permission.READ_PHONE_STATE,
         Manifest.permission.READ_CALL_LOG
     )
-    private val perms = needPerms + arrayOf(Manifest.permission.POST_NOTIFICATIONS)
+    private val perms = needPerms + arrayOf(
+        Manifest.permission.POST_NOTIFICATIONS,
+        Manifest.permission.READ_PHONE_NUMBERS
+    )
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -342,6 +347,54 @@ class MainActivity : Activity() {
 
         body.addView(space(14))
 
+        // 1.5 拨号 SIM 卡选择卡片（双卡免弹窗直拨）
+        val simCard = card(16).apply {
+            setPadding(dp(18), dp(15), dp(18), dp(15))
+        }
+        val simHead = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        simHead.addView(TextView(this).apply {
+            text = "拨号手机卡"
+            textSize = 14f
+            setTextColor(Color.parseColor("#0F172A"))
+            setTypeface(typeface, Typeface.BOLD)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+        val tvSimRefresh = TextView(this).apply {
+            text = "刷新卡槽"
+            textSize = 11.5f
+            setTextColor(Color.parseColor("#2563EB"))
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = rounded("#EFF6FF", "#BFDBFE", 99)
+            isClickable = true
+            isFocusable = true
+            setOnClickListener {
+                renderSimOptions()
+                Toast.makeText(this@MainActivity, "已刷新 SIM 卡信息", Toast.LENGTH_SHORT).show()
+            }
+        }
+        simHead.addView(tvSimRefresh)
+        simCard.addView(simHead)
+
+        tvSimCurrent = TextView(this).apply {
+            text = "当前：跟随系统默认"
+            textSize = 12f
+            setTextColor(Color.parseColor("#64748B"))
+            setPadding(0, dp(6), 0, dp(10))
+        }
+        simCard.addView(tvSimCurrent)
+
+        simListContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        simCard.addView(simListContainer)
+        renderSimOptions()
+        body.addView(simCard)
+
+        body.addView(space(14))
+
         // 2. 最近通话卡片
         val callCard = card(16).apply {
             setPadding(dp(18), dp(16), dp(18), dp(16))
@@ -595,6 +648,104 @@ class MainActivity : Activity() {
         tvLastBadge.text = label
         tvLastBadge.setTextColor(Color.parseColor(fg))
         tvLastBadge.background = rounded(bg, stroke, 99)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        renderSimOptions()
+        refresh()
+    }
+
+    private fun renderSimOptions() {
+        val saved = SimHelper.getSaved(this)
+        val sims = SimHelper.listActiveSims(this)
+        tvSimCurrent.text = "当前：${saved.label}"
+        simListContainer.removeAllViews()
+
+        fun addOptionRow(subId: Int, slotIndex: Int, title: String, subtitle: String, selected: Boolean) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(10), dp(12), dp(10))
+                background = rounded(
+                    if (selected) "#EFF6FF" else "#F8FAFC",
+                    if (selected) "#2563EB" else "#E2E8F0",
+                    12
+                )
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    SimHelper.saveSelection(this@MainActivity, subId, slotIndex, title)
+                    renderSimOptions()
+                    Toast.makeText(this@MainActivity, "已设为默认拨号卡：$title", Toast.LENGTH_SHORT).show()
+                }
+            }
+            val dot = View(this).apply {
+                background = circle(if (selected) "#2563EB" else "#CBD5E1")
+            }
+            row.addView(dot, LinearLayout.LayoutParams(dp(10), dp(10)))
+
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(10), 0, dp(8), 0)
+            }
+            col.addView(TextView(this).apply {
+                text = title
+                textSize = 13f
+                setTextColor(Color.parseColor(if (selected) "#1D4ED8" else "#0F172A"))
+                setTypeface(typeface, if (selected) Typeface.BOLD else Typeface.NORMAL)
+            })
+            if (subtitle.isNotBlank()) {
+                col.addView(TextView(this).apply {
+                    text = subtitle
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#64748B"))
+                })
+            }
+            row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+
+            if (selected) {
+                row.addView(TextView(this).apply {
+                    text = "已选"
+                    textSize = 11f
+                    setTextColor(Color.parseColor("#2563EB"))
+                    setTypeface(typeface, Typeface.BOLD)
+                })
+            }
+
+            val lp = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = dp(8) }
+            simListContainer.addView(row, lp)
+        }
+
+        val defaultSelected = saved.subId < 0 && saved.slotIndex < 0
+        addOptionRow(-1, -1, "跟随系统默认", "由手机系统决定拨号卡", defaultSelected)
+
+        if (sims.isEmpty()) {
+            simListContainer.addView(TextView(this).apply {
+                text = "未读取到 SIM 卡信息（请确认已授予「电话」权限并插卡）"
+                textSize = 11.5f
+                setTextColor(Color.parseColor("#94A3B8"))
+                setPadding(dp(4), dp(2), dp(4), 0)
+            })
+        } else {
+            for (sim in sims) {
+                val isSel = (saved.subId >= 0 && saved.subId == sim.subId) ||
+                    (saved.subId < 0 && saved.slotIndex == sim.slotIndex)
+                val sub = buildString {
+                    append("卡槽 ${sim.slotIndex + 1}")
+                    if (sim.number.isNotBlank()) append(" · 号码 ${sim.number}")
+                    else append(" · 电脑拨号直接使用此卡")
+                }
+                addOptionRow(sim.subId, sim.slotIndex, sim.label, sub, isSel)
+            }
+        }
     }
 
     private fun copyAddress() {
